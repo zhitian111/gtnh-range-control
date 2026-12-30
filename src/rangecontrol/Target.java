@@ -3,7 +3,8 @@ package rangecontrol;
 import gregtech.api.enums.VoidingMode;
 import gregtech.api.interfaces.IMEConnectable;
 import gregtech.api.interfaces.metatileentity.IMetaTileEntity;
-import gregtech.api.metatileentity.BaseMetaTileEntity;
+import gregtech.api.metatileentity.*;
+import gregtech.api.metatileentity.implementations.MTECable;
 import gregtech.api.metatileentity.implementations.MTEBasicMachine;
 import gregtech.api.metatileentity.implementations.MTEMultiBlockBase;
 import gregtech.api.util.shutdown.ShutDownReasonRegistry;
@@ -15,16 +16,18 @@ import serverutils.data.ClaimedChunks;
 import static rangecontrol.Option.*;
 
 final class Target {
-    final BaseMetaTileEntity tile;
+    final CommonBaseMetaTileEntity tile;
+    CableLinks links;
     final IMetaTileEntity machine;
     final Row row=new Row();
 
-    Target(BaseMetaTileEntity t) {
+    Target(CommonBaseMetaTileEntity t) {
         tile=t;
         machine=t.getMetaTileEntity();
         row.x=t.field_145851_c; row.y=t.field_145848_d; row.z=t.field_145849_e;
         row.meta=t.getMetaTileID();
-        row.kind=machine instanceof MTEMultiBlockBase ? Row.MULTI :
+        row.kind=machine instanceof MTECable ? Row.CABLE :
+                 machine instanceof MTEMultiBlockBase ? Row.MULTI :
                  machine instanceof IMEConnectable ? Row.ME :
                  machine instanceof MTEBasicMachine ? Row.SINGLE : 0;
     }
@@ -35,15 +38,23 @@ final class Target {
         if (row.kind==0 || box==null || !box.contains(x,y,z) ||
             !w.func_72863_F().func_73149_a(x>>4,z>>4) || w.func_147438_o(x,y,z)!=tile ||
             tile.func_145837_r() || tile.getMetaTileEntity()!=machine || tile.getMetaTileID()!=row.meta ||
-            !tile.canAccessData() || !machine.isAccessAllowed(p)) return false;
-        if (tile.privateAccess() && !(tile.getOwnerUuid()!=null ?
+            !tile.canAccessData()) return false;
+        return accessible(p,tile,1);
+    }
+
+    static boolean accessible(EntityPlayer p,CommonBaseMetaTileEntity tile,int side) {
+        World w=p.field_70170_p;
+        int x=tile.field_145851_c,y=tile.field_145848_d,z=tile.field_145849_e;
+        if (tile.func_145837_r() || !tile.canAccessData() || !tile.getMetaTileEntity().isAccessAllowed(p)) return false;
+        if (tile instanceof BaseMetaTileEntity && ((BaseMetaTileEntity)tile).privateAccess() && !(tile.getOwnerUuid()!=null ?
             tile.getOwnerUuid().equals(p.func_110124_au()) : p.func_70005_c_().equals(tile.getOwnerName()))) return false;
-        return w.func_72962_a(p,x,y,z) && p.func_82247_a(x,y,z,1,p.func_70694_bm()) &&
+        return w.func_72962_a(p,x,y,z) && p.func_82247_a(x,y,z,side,p.func_70694_bm()) &&
             !MinecraftServer.func_71276_C().func_96290_a(w,x,y,z,p) &&
             !ClaimedChunks.blockBlockInteractions(p,x,y,z,0) && !ClaimedChunks.blockItemUse(p,x,y,z);
     }
 
     void inspect(Row r) throws IllegalAccessException {
+        BaseMetaTileEntity tile=(BaseMetaTileEntity)this.tile;
         if (machine instanceof MTEMultiBlockBase) {
             MTEMultiBlockBase m=(MTEMultiBlockBase)machine;
             r.put(POWER,m.isAllowedToWork());
@@ -98,6 +109,7 @@ final class Target {
     }
 
     private void set(Option o,int n,Target source) throws ReflectiveOperationException {
+        BaseMetaTileEntity tile=(BaseMetaTileEntity)this.tile;
         boolean on=n==1;
         if (machine instanceof MTEMultiBlockBase) {
             MTEMultiBlockBase m=(MTEMultiBlockBase)machine;

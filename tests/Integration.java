@@ -3,6 +3,9 @@ package rangecontrol;
 import java.io.File;
 import java.util.*;
 import net.minecraft.item.*;
+import static net.minecraftforge.common.util.ForgeDirection.*;
+import gregtech.api.metatileentity.BaseMetaPipeEntity;
+import gregtech.api.metatileentity.implementations.MTECable;
 import net.minecraft.item.crafting.*;
 import net.minecraft.init.Items;
 import net.minecraftforge.fluids.*;
@@ -31,11 +34,14 @@ public class Integration {
     }
     static BaseMetaTileEntity tile(int x) { return (BaseMetaTileEntity)w.func_147438_o(x,100,0); }
     static void place(int x,MetaTileEntityIDs type) throws Exception {
-        ItemStack s=new ItemStack(GregTechAPI.sBlockMachines,1,type.ID);
+        placeId(x,type.ID);
+        check(tile(x).getMetaTileID()==type.ID,"place "+type+" at x="+x);
+    }
+    static void placeId(int x,int id) throws Exception {
+        ItemStack s=new ItemStack(GregTechAPI.sBlockMachines,1,id);
         s.func_77973_b().getClass().getMethod("placeBlockAt",ItemStack.class, net.minecraft.entity.player.EntityPlayer.class,
             World.class,int.class,int.class,int.class,int.class,float.class,float.class,float.class,int.class)
-            .invoke(s.func_77973_b(),s,p,w,x,100,0,1,0f,0f,0f,type.ID);
-        check(tile(x).getMetaTileID()==type.ID,"place "+type+" at x="+x);
+            .invoke(s.func_77973_b(),s,p,w,x,100,0,1,0f,0f,0f,id);
     }
     static void choose(int a,int b) {
         for(int x:new int[]{a,b}) RangeControl.tool.onItemUseFirst(tool,p,w,x,100,0,1,0f,0f,0f);
@@ -53,7 +59,9 @@ public class Integration {
     static Request select(int source,int... xs) {
         BitSet bits=new BitSet();
         for(int x:xs) bits.set(index(x));
-        return new Request(job.revision,source<0?-1:index(source),bits);
+        Request req=new Request(job.revision,source<0?-1:index(source),bits);
+        req.cables=job.cables;
+        return req;
     }
     static void apply(Request req,Object... fields) {
         for(int i=0;i<fields.length;i+=2) req.changes[((Option)fields[i]).ordinal()]=(Integer)fields[i+1];
@@ -102,6 +110,8 @@ public class Integration {
         if(reload) {
             check(row(3).get(ITEM_MIN)==66 && row(4).get(FLUID_MIN)==4000,"persist ME settings");
             check(row(2).get(POWER)==0,"persist single power");
+            check(cable(41).isConnectedAtSide(WEST) && cable(41).isConnectedAtSide(EAST),"saved connections");
+            check(tile(45).getFrontFacing()==WEST,"saved rotation");
             System.out.println("RCLAB reload OK");
             return;
         }
@@ -161,6 +171,7 @@ public class Integration {
         choose(0,36);
         job=new Batch(p,tool);
         finish();
+        for(int x=0;x<=36;x++) index(x);
         check(job.targets.size()==37,"scan across chunks");
         int mode=row(36).get(MODE);
         check(mode>=0,"mode support");
@@ -175,11 +186,105 @@ public class Integration {
         check(job.changed==16 && !job.ready,"tick budget");
         finish();
         check(job.changed==24,"multi-tick apply");
+
+        cables();
+        choose(0,36);
+        job=new Batch(p,tool);
+        finish();
         Request stop=select(-1,2);
         stop.changes[POWER.ordinal()]=1;
         check(job.start(stop),"start");
         p.field_71071_by.field_70462_a[p.field_71071_by.field_70461_c]=null;
         finish();
         check(!tile(2).isAllowedToWork(),"cancel");
+    }
+
+    static MTECable cable(int x) {
+        return (MTECable)((BaseMetaPipeEntity)w.func_147438_o(x,100,0)).getMetaTileEntity();
+    }
+    static void cables() throws Exception {
+        int id=0;
+        while(!(GregTechAPI.METATILEENTITIES[id] instanceof MTECable)) id++;
+        place(40,ENERGY_HATCH_LV);
+        place(42,IV4AEnergyHatch);
+        place(45,ENERGY_HATCH_LV);
+        place(47,ENERGY_HATCH_LV);
+        place(50,DYNAMO_HATCH_LV);
+        place(53,WIRELESS_HATCH_ENERGY_LV);
+        place(57,CHEMICAL_REACTOR_LV);
+        for(int x:new int[]{40,42,45,47,50,53,57}) tile(x).setFrontFacing(x==40?EAST:x==45?NORTH:WEST);
+        for(int x:new int[]{41,44,46,49,52,54,55,56,59,60}){
+            placeId(x,id);
+            for(ForgeDirection d:VALID_DIRECTIONS) cable(x).disconnect(d);
+        }
+        // Initially 45 has two possible cables.
+        choose(41,60);
+        job=new Batch(p,tool); finish();
+        check(!job.cables && job.targets.stream().noneMatch(t->t.row.kind==Row.CABLE),"separate scans");
+        apply(Request.scan(job.revision,true));
+        check(job.cables && job.targets.size()==10 && job.errors==0,"scan cables");
+        for(Target t:job.targets) {
+            PacketBuffer buf=new PacketBuffer(Unpooled.buffer());
+            t.row.write(buf);
+            Row r=Row.read(buf);
+            check(buf.readableBytes()==0 && Arrays.equals(t.row.peers,r.peers)
+                && Arrays.equals(t.row.values,r.values) && r.connected==t.row.connected,"cable snapshot");
+            buf.release();
+        }
+        check(row(41).get(ENERGY)==(WEST.flag|EAST.flag),"two real inputs");
+        check(row(44).wrong==EAST.flag && row(44).get(ALIGN)<0,"ambiguous rotation");
+        check(row(49).get(DYNAMO)==EAST.flag && row(52).get(ENERGY)<0,"dynamo, no wireless");
+        apply(select(-1,41,44,49,52,55),ENERGY,0);
+        check(job.changedFaces==2 && job.changed==1 && !cable(46).isConnectedAtSide(EAST),"only selected inputs");
+        apply(select(-1,41),ENERGY,0);
+        check(job.changed==0,"idempotent");
+        apply(select(-1,41),UNPLUG,0);
+        check(job.changedFaces==2 && !cable(41).isConnectedAtSide(WEST),"detach");
+        apply(select(-1,41),ENERGY,0);
+        apply(select(-1,49),DYNAMO,0);
+        check(cable(49).isConnectedAtSide(EAST),"dynamo");
+        apply(select(-1,54),OPEN,EAST.ordinal());
+        check(!cable(54).isConnectedAtSide(EAST),"unselected peer");
+        apply(select(-1,54,55),JOIN,0);
+        check(job.changedFaces==1 && cable(54).isConnectedAtSide(EAST) && cable(55).isConnectedAtSide(WEST)
+            && !cable(55).isConnectedAtSide(EAST),"pair once");
+        apply(select(-1,54,55),CLOSE,EAST.ordinal());
+        check(!cable(55).isConnectedAtSide(WEST),"disconnect both");
+        apply(select(-1,56),CONSUMER,0);
+        check(cable(56).isConnectedAtSide(EAST),"consumer");
+        Request stale=select(-1,46);
+        w.func_147468_f(47,100,0);
+        place(47,ENERGY_HATCH_LV); tile(47).setFrontFacing(WEST);
+        apply(stale,ENERGY,0);
+        check(job.changed==0,"replaced hatch skipped");
+        Request removed=select(-1,46);
+        w.func_147468_f(47,100,0);
+        apply(removed,OPEN,EAST.ordinal());
+        check(job.changed==0 && !cable(46).isConnectedAtSide(EAST),"removed neighbour not opened to air");
+        place(47,ENERGY_HATCH_LV);
+        tile(47).setFrontFacing(WEST);
+        apply(Request.scan(job.revision,true));
+        check(row(46).get(ENERGY)==EAST.flag,"prepare shutter");
+        gregtech.common.covers.CoverShutter shutter=(gregtech.common.covers.CoverShutter)
+            gregtech.api.covers.CoverRegistry.buildCover(gregtech.api.enums.ItemList.Cover_Shutter.get(1),WEST,tile(47));
+        shutter.setShutterMode(gregtech.common.covers.modes.ShutterMode.ONLY_OUTPUT);
+        tile(47).attachCover(shutter);
+        apply(select(-1,46),ENERGY,0);
+        check(job.changed==0 && (row(46).blocked&EAST.flag)!=0,"shutter changed after preview");
+        tile(47).detachCover(WEST);
+        apply(Request.scan(job.revision,true));
+        check(row(46).get(ENERGY)==EAST.flag,"uncovered");
+        tile(47).setColorization((byte)1);
+        ((BaseMetaPipeEntity)w.func_147438_o(46,100,0)).setColorization((byte)2);
+        apply(select(-1,46),ENERGY,0);
+        check(job.changed==0 && (row(46).blocked&EAST.flag)!=0,"colour mismatch");
+        w.func_147468_f(46,100,0);
+        apply(Request.scan(job.revision,true));
+        check(row(44).get(ALIGN)==EAST.flag,"unique neighbour");
+        apply(select(-1,44),ALIGN,0);
+        check(tile(45).getFrontFacing()==WEST && cable(44).isConnectedAtSide(EAST),"rotate and connect");
+        apply(Request.scan(job.revision,false));
+        check(!job.cables && job.targets.size()==1,"return to machines");
+        System.out.println("RCLAB cables OK");
     }
 }

@@ -15,6 +15,20 @@ import org.lwjgl.opengl.GL11;
 
 @SideOnly(Side.CLIENT)
 public final class Outline {
+    private static final java.util.List<Box> highlights=new java.util.ArrayList<>();
+    private static long until;
+    private static int dimension;
+    static void highlight(java.util.List<Row> rows,java.util.BitSet selected) {
+        highlights.clear();
+        for(int i=selected.nextSetBit(0);i>=0;i=selected.nextSetBit(i+1)) {
+            Row r=rows.get(i);
+            int[] point={r.x,r.y,r.z};
+            highlights.add(new Box(point,point));
+        }
+        dimension=Minecraft.func_71410_x().field_71439_g.field_71093_bK;
+        until=System.nanoTime()+30_000_000_000L;
+    }
+
     @SubscribeEvent public void draw(RenderWorldLastEvent event) {
         EntityPlayer p = Minecraft.func_71410_x().field_71439_g;
         if (p==null) return;
@@ -37,7 +51,11 @@ public final class Outline {
             if (b.length==3) {
                 outline(new Box(b,b),0xffbb4a);
                 GL11.glLineWidth(1);
-                outline(new Box(a,b),0x76cdff);
+                Box selection=new Box(a,b);
+                outline(selection,0x76cdff);
+                if (dimension==p.field_71093_bK && System.nanoTime()<until) {
+                    for(Box pos:highlights) if(selection.contains(pos.x0,pos.y0,pos.z0)) outline(pos,0xffaa38);
+                }
             }
         } finally {
             GL11.glPopMatrix();

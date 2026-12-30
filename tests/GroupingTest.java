@@ -51,6 +51,24 @@ public final class GroupingTest {
         Request req=new Request(23,13,selected);
         req.changes[Option.POWER.ordinal()]=0;
         check(req.valid(23,rows.size()),"unchanged server indices");
+        Row cable=row(Row.CABLE,3,0,0,0);
+        cable.peers=new int[]{-1,-1,-1,-1,-1,3};
+        cable.offer(Option.OPEN,16);
+        cable.offer(Option.OPEN,32);
+        selected.clear(); selected.set(1);
+        check(cable.faces(Option.OPEN,-1,selected)==16,"hidden unselected peer");
+        selected.set(3);
+        check(cable.faces(Option.OPEN,5,selected)==32,"one selected direction");
+        Request links=new Request(5,-1,selected);
+        links.changes[Option.OPEN.ordinal()]=5;
+        check(!links.valid(5,4),"wrong page");
+        links.cables=true;
+        check(links.valid(5,4),"single link action");
+        links.changes[Option.CLOSE.ordinal()]=4;
+        check(!links.valid(5,4),"conflicting directions");
+        links.changes[Option.CLOSE.ordinal()]=-1;
+        links.changes[Option.OPEN.ordinal()]=6;
+        check(!links.valid(5,4),"unknown direction");
         System.out.println("GroupingTest OK");
     }
 }

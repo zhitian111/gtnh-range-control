@@ -16,7 +16,7 @@ final class Session extends SyncHandler {
 
     final List<Row> rows=new ArrayList<>();
     int revision;
-    boolean busy=true;
+    boolean busy=true,cables;
     String status="正在扫描…";
     Runnable refresh=()->{};
 
@@ -42,7 +42,7 @@ final class Session extends SyncHandler {
         batch.tick();
         if (!batch.ready) return;
         if (sent<0) {
-            syncToClient(0,b->b.writeInt(batch.revision));
+            syncToClient(0,b->b.writeInt(batch.revision).writeBoolean(batch.cables));
             sent=0;
         } else if (sent>=batch.targets.size()) return;
         int start=sent,end=Math.min(start+24,batch.targets.size());
@@ -56,7 +56,7 @@ final class Session extends SyncHandler {
     }
     @Override public void readOnClient(int id,PacketBuffer b) throws IOException {
         if (id==0) {
-            revision=b.readInt(); rows.clear(); busy=true;
+            revision=b.readInt(); cables=b.readBoolean(); rows.clear(); busy=true;
         } else if (id==1) {
             int count=b.readInt();
             for(int i=0;i<count;i++) rows.add(Row.read(b));

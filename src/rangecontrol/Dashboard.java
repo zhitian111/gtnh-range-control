@@ -14,6 +14,7 @@ import com.cleanroommc.modularui.widgets.textfield.TextFieldWidget;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import gregtech.api.GregTechAPI;
+import gregtech.api.metatileentity.implementations.MTECable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.item.ItemStack;
@@ -22,7 +23,9 @@ import static rangecontrol.Option.*;
 
 @SideOnly(Side.CLIENT)
 final class Dashboard {
-    private static final String[] KINDS={"全部","多方块","单方块","ME 舱室"};
+    private static final String[] KINDS={"机器","多方块","单方块","ME","线缆"};
+    private static final String[] FILTERS={"全部线缆","待接能源","朝向不符","连接受阻","已接能源"};
+    private int cableFilter;
     private static final int TOP=68, STEP=25;
     private final Session session;
     private final List<Row> rows;
@@ -64,15 +67,24 @@ final class Dashboard {
         p.size(w,h);
         p.background((ctx,x,y,width,height,theme)->drawPanel());
         action(w-51,5,43,15,()->"刷新",()->"重新扫描并清空选择",b->
-            session.submit(new Request(session.revision,-1,new BitSet())));
+            session.submit(Request.scan(session.revision,session.cables)));
         for (int i=0;i<KINDS.length;i++) {
             final int k=i;
-            int start=left*k/4, end=left*(k+1)/4;
+            int start=left*k/KINDS.length, end=left*(k+1)/KINDS.length;
             button(8+start,26,end-start-1,16,(x,y,bw,bh,over)->{
                 rect(x,y,bw,bh,over?HOVER:kind==k?ACTIVE:CARD);
                 if(kind==k) rect(x,y+bh-2,bw,2,MINT);
                 center(KINDS[k],x,y+4,bw,kind==k?MINT:SOFT);
-            },()->"显示"+KINDS[k]+"，清空原选择",b->{if(kind!=k){kind=k;filter();}});
+            },()->"显示"+KINDS[k]+"，清空原选择",b->{
+                if(kind==k) return;
+                kind=k;
+                if ((k==Row.CABLE)!=session.cables) {
+                    cableFilter=0;
+                    query="";
+                    search.setText("");
+                    session.submit(Request.scan(session.revision,k==Row.CABLE));
+                } else filter();
+            });
         }
         int sw=left-103;
         field(search,8,45,sw,48,sw>78?"名称 / 坐标":"搜索");
@@ -91,8 +103,17 @@ final class Dashboard {
         }
         action(w-41,26,33,16,()->"重置",()->"清除未提交的设置",b->reset());
         action(rx,45,62,20,()->source<0?"ME 取样":"模板 #"+(source+1),
-            ()->source<0 || session.busy?"先单选一台 ME 输入舱或总线":names.get(source)+" "+rows.get(source).coords()+"，点击取消",b->sample());
+            ()->source<0 || session.busy?"先单选一台 ME 输入舱或总线":names.get(source)+" "+rows.get(source).coords()+"，点击取消",b->sample()).setEnabledIf(btn->!session.cables);
         field(number,rx+65,45,right-65,10,"设定值");
+        number.setEnabledIf(btn->!session.cables);
+        action(rx,45,62,20,()->FILTERS[cableFilter],()->"切换连接状态筛选，右键反向切换",b->{
+            cableFilter=Math.floorMod(cableFilter+(b==0?1:-1),FILTERS.length);
+            filter();
+        }).setEnabledIf(btn->session.cables);
+        action(rx+65,45,right-65,20,()->"高亮选中",()->"关闭界面后手持控制器，显示选中线缆 30 秒",b->{
+            Outline.highlight(rows,selected);
+            hint=selected.isEmpty()?"已清除高亮":"已高亮 "+selected.cardinality()+" 根，关闭界面查看";
+        }).setEnabledIf(btn->session.cables);
         for(int i=0;i<perPage;i++) addDevice(i);
         for(int i=0;i<perSettings;i++) {
             final int slot=i;
@@ -119,17 +140,17 @@ final class Dashboard {
         text("范围控制器",30,8,TEXT);
         int n=devices.matches.cardinality();
         if(!session.busy) {
-            text(devices.groups.size()+" 种  /  "+n+" 台",88,8,SOFT);
+            text(devices.groups.size()+" 种  /  "+n+(session.cables?" 根":" 台"),88,8,SOFT);
             right("已选 "+selected.cardinality()+" / "+n,w-60,8,MINT);
         }
         rect(rx-5,26,1,nav-10,LINE);
         sliders(rx+3,30,preview?GOLD:MINT);
-        text(preview?"核对更改":"设备设置",rx+20,30,TEXT);
+        text(preview?"核对更改":session.cables?"线缆管理":"设备设置",rx+20,30,TEXT);
         if(!options.isEmpty()) text(""+options.size(),rx+62,30,SOFT);
         rect(8,TOP,left,nav-TOP-1,WELL);
         rect(rx,TOP,right,nav-TOP-1,WELL);
         int mid=(TOP+nav)/2;
-        if(session.busy || n==0) center(session.busy?"正在同步…":"没有匹配的设备",8,mid-5,left,MUTED);
+        if(session.busy || n==0) center(session.busy?"正在同步…":session.cables?"没有匹配的线缆":"没有匹配的设备",8,mid-5,left,MUTED);
         if(!session.busy && selected.isEmpty()) {
             int x=rx+right/2;
             box(x-13,mid-48,26,25,LINE,CARD);
@@ -138,6 +159,24 @@ final class Dashboard {
             center("左键勾选    右键单选",rx,mid+5,right,SOFT);
             center("点击组名可整组选择",rx,mid+20,right,SOFT);
             center("箭头展开或收起坐标",rx,mid+35,right,MUTED);
+        }
+        if(!session.busy && session.cables && !selected.isEmpty() && (preview || options.isEmpty())) {
+            int needed=0,wrong=0,blocked=0,linked=0;
+            for(int i=selected.nextSetBit(0);i>=0;i=selected.nextSetBit(i+1)) {
+                Row r=rows.get(i);
+                needed+=Integer.bitCount(Math.max(0,r.get(ENERGY)));
+                wrong+=Integer.bitCount(r.wrong);
+                blocked+=Integer.bitCount(r.blocked);
+                linked+=Integer.bitCount(r.connected&r.energyFaces);
+            }
+            center("能源仓   待接 "+needed+"   已接 "+linked,rx,TOP+30,right,MINT);
+            center("朝向不符 "+wrong+"   受阻 "+blocked,rx,TOP+46,right,SOFT);
+            if(preview) {
+                Option op=options.get(0);
+                center("将修改 "+count(op,draft[op.ordinal()])+" 处",rx,TOP+67,right,GOLD);
+                center(op==ALIGN?"将旋转能源仓并接线":op==CLOSE||op==UNPLUG?"将断开连接":"请核对实际电压和载流量",rx,TOP+84,right,GOLD);
+                center("悬停左侧查看方向",rx,TOP+101,right,MUTED);
+            } else center("当前选择无可用操作",rx,TOP+72,right,MUTED);
         }
         rect(2,h-26,w-4,1,LINE);
         String msg=session.busy || hint.isEmpty()?session.status:hint;
@@ -167,8 +206,8 @@ final class Dashboard {
         panel.child(btn);
         return btn;
     }
-    private void action(int x,int y,int width,int height,Supplier<String> label,Supplier<String> tip,IntConsumer click) {
-        button(x,y,width,height,(a,b,d,e,over)->{
+    private ButtonWidget<?> action(int x,int y,int width,int height,Supplier<String> label,Supplier<String> tip,IntConsumer click) {
+        return button(x,y,width,height,(a,b,d,e,over)->{
             rect(a,b,d,e,over?HOVER:RAISED);
             center(label.get(),a,b+(e-8)/2,d,over?TEXT:0xffd5e5f3);
         },tip,click);
@@ -196,13 +235,16 @@ final class Dashboard {
     }
 
     private void reload() {
+        if(session.cables) kind=Row.CABLE;
+        else if(kind==Row.CABLE) kind=0;
         names.clear(); types.clear(); icons.clear();
         for (Row r:rows) {
             if (!types.containsKey(r.meta)) {
                 String type="GT "+r.meta;
                 if (r.meta>=0 && r.meta<GregTechAPI.METATILEENTITIES.length && GregTechAPI.METATILEENTITIES[r.meta]!=null) {
-                    type=GregTechAPI.METATILEENTITIES[r.meta].getLocalName();
-                    icons.put(r.meta,new ItemDrawable(new ItemStack(GregTechAPI.sBlockMachines,1,r.meta)));
+                    ItemStack stack=new ItemStack(GregTechAPI.sBlockMachines,1,r.meta);
+                    type=r.kind==Row.CABLE?stack.func_82833_r():GregTechAPI.METATILEENTITIES[r.meta].getLocalName();
+                    icons.put(r.meta,new ItemDrawable(stack));
                 }
                 types.put(r.meta,type.replaceAll("§.",""));
             }
@@ -216,10 +258,20 @@ final class Dashboard {
         page=0;
         devices.filter(rows,i->{
             Row r=rows.get(i);
+            if (session.cables && !matchesCable(r)) return false;
             return i!=source && (kind==0 || kind==r.kind) &&
                 (names.get(i)+" "+r.coords()+" "+r.meta+" #"+(i+1)).toLowerCase(Locale.ROOT).contains(query);
         });
         selected.clear(); reset();
+    }
+    private boolean matchesCable(Row r) {
+        switch(cableFilter) {
+            case 1:return r.get(ENERGY)>0;
+            case 2:return r.wrong!=0;
+            case 3:return r.blocked!=0;
+            case 4:return (r.connected&r.energyFaces)!=0;
+            default:return true;
+        }
     }
     private void reset() {
         hint=""; preview=false; settingsPage=0; options.clear();
@@ -269,7 +321,7 @@ final class Dashboard {
         boolean some=en.header() && n>0 && !on;
         int bg=on?ACTIVE:en.header()?RAISED:CARD;
         rect(0,0,left,24,over?HOVER:bg);
-        int accent=g.kind==Row.ME?LILAC:g.kind==Row.SINGLE?BLUE:MINT;
+        int accent=g.kind==Row.CABLE?GOLD:g.kind==Row.ME?LILAC:g.kind==Row.SINGLE?BLUE:MINT;
         int offset=en.nested()?8:0;
         if(en.nested()) {
             rect(4,0,1,24,FRAME);
@@ -281,12 +333,16 @@ final class Dashboard {
         int x=offset+41;
         if(en.header()) {
             text(fit(types.get(g.meta),left-x-28),x,3,TEXT);
-            text("已选 "+n+" / "+total+" 台",x,14,accent);
+            text("已选 "+n+" / "+total+(session.cables?" 根":" 台"),x,14,accent);
             return;
         }
         Row r=rows.get(en.id);
         String state=r.kind==Row.ME?"ME":r.get(POWER)==1?"开":"关";
         int color=r.kind==Row.ME?LILAC:r.get(POWER)==1?MINT:SOFT;
+        if (session.cables) {
+            state=r.cableState();
+            color=state.equals("已接")?MINT:state.equals("线缆")?SOFT:GOLD;
+        }
         text(fit(names.get(en.id),left-x-28),x,3,TEXT);
         rect(left-23,3,19,11,WELL);
         center(state,left-23,4,19,color);
@@ -302,6 +358,21 @@ final class Dashboard {
         if(en.header()) return types.get(en.group.meta)+"  GT "+en.group.meta+
             "\n点击整组选取或取消，右键仅选此组";
         Row r=rows.get(en.id);
+        if (session.cables) {
+            String tip=names.get(en.id)+"   "+r.coords()+"\n已有连接 "+Row.directions(r.connected)
+                +"\n能源仓待接 "+Row.directions(Math.max(0,r.get(ENERGY)))+"   已接 "+Row.directions(r.energyFaces&r.connected)
+                +"\n朝向不符 "+Row.directions(r.wrong)+"   受阻 "+Row.directions(r.blocked);
+            if (r.meta>=0 && r.meta<GregTechAPI.METATILEENTITIES.length &&
+                    GregTechAPI.METATILEENTITIES[r.meta] instanceof MTECable) {
+                MTECable c=(MTECable)GregTechAPI.METATILEENTITIES[r.meta];
+                tip+="\n线缆额定 "+c.mVoltage+" EU/t × "+c.mAmperage+" A";
+            }
+            if (preview && selected.get(en.id)) {
+                Option o=options.get(0);
+                tip+="\n计划 "+o.name+" "+Row.directions(r.faces(o,draft[o.ordinal()],selected));
+            }
+            return tip;
+        }
         return "#"+(en.id+1)+" "+names.get(en.id)+"  GT "+r.meta+"\n"+KINDS[r.kind]+"   "+r.coords()+
             (r.get(MODE)>=0?"\n工作模式 "+r.mode:"")+(r.max>1?"\n最大并行 "+r.max:"")+
             "\n左键勾选，右键仅选本机";
@@ -346,6 +417,7 @@ final class Dashboard {
         Row src=source<0?null:rows.get(source);
         for(int i=selected.nextSetBit(0);i>=0;i=selected.nextSetBit(i+1)) {
             Row r=rows.get(i);
+            if(o.cable()) { n+=Integer.bitCount(r.faces(o,value,selected)); continue; }
             if (value>=0 ? r.can(o,value,src) : (o.template()?r.can(o,0,src):r.get(o)>=0)) n++;
         }
         return n;
@@ -365,6 +437,8 @@ final class Dashboard {
         Option o=option(slot);
         if (o==null) return "";
         int v=draft[o.ordinal()];
+        if(o.cable()) return o.help+"\n匹配 "+count(o,v)+" 处，左键选择，右键取消"
+            +(o==OPEN||o==CLOSE?"\n依次切换可用方向":"");
         return o.help+"\n当前 "+current(o)+"   计划 "+o.format(v)+"\n适用 "+count(o,v)+" / "+selected.cardinality()
             +(o.number()?"\n填入设定值后点击本项":o==CELL?"":"\n左键切换，右键恢复保持");
     }
@@ -381,6 +455,7 @@ final class Dashboard {
         } else {
             do { if (++v>=o.choices.length) {v=-1;break;} } while(count(o,v)==0);
         }
+        if (o.cable()) Arrays.fill(draft,-1);
         draft[o.ordinal()]=v;
         if (v>=0 && (o==FILTER || o==AUTO)) draft[(o==AUTO?FILTER:AUTO).ordinal()]=-1;
         hint=v<0?"":o.help;
@@ -392,11 +467,13 @@ final class Dashboard {
             if (edits.isEmpty()) {hint="请先选设备并修改至少一项设置";return;}
             options.clear(); options.addAll(edits); settingsPage=0; preview=true;
             hint="已选 "+selected.cardinality()+" 台，拟改 "+options.size()+" 项，请核对各页";
+            if (session.cables) hint="仅执行所选操作，检查方向后再确认";
             if (edits.contains(AUTO) || edits.contains(FILTER) || edits.contains(CIRCUIT)) hint="注意：可能清空或覆盖过滤列表或电路";
             if (edits.contains(VOID) && draft[VOID.ordinal()]>0) hint="注意：溢出产物可能被永久销毁";
             return;
         }
         Request req=new Request(session.revision,options.contains(FILTER)||options.contains(CIRCUIT)?source:-1,selected);
+        req.cables=session.cables;
         System.arraycopy(draft,0,req.changes,0,draft.length);
         hint="";
         session.submit(req);

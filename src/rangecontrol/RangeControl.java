@@ -23,7 +23,7 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 
-@Mod(modid="rangecontrol", name="GTNH Range Control", version="1.1.0", acceptedMinecraftVersions="[1.7.10]",
+@Mod(modid="rangecontrol", name="GTNH Range Control", version="1.2.0", acceptedMinecraftVersions="[1.7.10]",
     dependencies="required-after:gregtech;required-after:modularui2;required-after:serverutilities")
 public final class RangeControl {
     public static Tool tool;
@@ -44,7 +44,7 @@ public final class RangeControl {
         Tool() {
             func_77625_d(1);
             func_77655_b("rangecontrol.controller");
-            func_111206_d("minecraft:comparator");
+            func_111206_d("rangecontrol:controller");
             func_77637_a(CreativeTabs.field_78040_i);
         }
 

@@ -19,7 +19,15 @@ enum Option {
     OPTIMIZE("样板优化","ME 合成输入总线的样板优化"),
     FILTER("过滤模板","覆盖同类手动输入的 16 个过滤槽，含空槽","覆盖"),
     CIRCUIT("电路模板","覆盖 ME 物品输入总线的虚拟电路，含空槽","覆盖"),
-    CELL("输出锁定","由存储元件决定，只读");
+    CELL("输出锁定","由存储元件决定，只读"),
+    ENERGY("接能源仓","只补普通或多安能源仓的有效输入面","连接"),
+    DYNAMO("接动力仓","只连接普通或多安动力仓输出面","连接"),
+    CONSUMER("接单方块","只连接 GT 单方块机器的有效输入面","连接"),
+    JOIN("线缆互连","仅连接两端都选中的相邻兼容线缆","连接"),
+    UNPLUG("断能源仓","只断开与有线能源仓相邻的连接","断开"),
+    ALIGN("转向并接","只转动框内仅邻接一根线缆的能源仓，再连接","转向"),
+    OPEN("按面连接","仅限有效设备端口、已选线缆或空气","下","上","北","南","西","东"),
+    CLOSE("按面断开","仅限支持的端口、已选线缆或空气","下","上","北","南","西","东");
 
     static final Option[] ALL=values();
     final String name, help;
@@ -29,6 +37,7 @@ enum Option {
         this.help=help;
         this.choices=choices.length==0 ? new String[]{"关","开"} : choices;
     }
+    boolean cable() { return ordinal()>=ENERGY.ordinal(); }
     boolean number() { return this==PARALLEL || this==ITEM_MIN || this==FLUID_MIN || this==INTERVAL; }
     boolean template() { return this==FILTER || this==CIRCUIT; }
     String format(int n) {
