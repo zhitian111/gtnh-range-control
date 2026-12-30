@@ -1,0 +1,13 @@
+/build/
+/run/
+*.jar
+*.class
+*.log
+*.zip
+*.7z
+*.tar*
+*.key
+*.pem
+*.private.*
+.env*
+__pycache__/

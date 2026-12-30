@@ -1,0 +1,56 @@
+package rangecontrol;
+
+import java.util.*;
+
+public final class GroupingTest {
+    private static Row row(int kind,int meta,int y,int x,int z) {
+        Row r=new Row();
+        r.kind=kind; r.meta=meta;
+        r.x=x; r.y=y; r.z=z;
+        return r;
+    }
+    private static void check(boolean test,String reason) {
+        if (!test) throw new AssertionError(reason);
+    }
+    public static void main(String[] args) {
+        DeviceList list=new DeviceList();
+        List<Row> rows=Arrays.asList(
+            row(Row.ME,5,70,0,0), row(Row.MULTI,12,71,1,0), row(Row.SINGLE,1,6,0,0),
+            row(Row.MULTI,2,64,20,0), row(Row.MULTI,12,70,9,1),
+            row(Row.MULTI,12,70,9,-1), row(Row.MULTI,12,70,-9,3));
+        rows.get(1).name="custom"; rows.get(2).name="custom";
+        list.filter(rows,i->true);
+        check(list.groups.size()==4 && list.entries.size()==8,"group by GT metadata");
+        DeviceList.Group first=list.groups.get(0);
+        check(first.ids.equals(Arrays.asList(6,5,4,1)),"count order, then Y/X/Z");
+        check(list.entries.get(0).header() && list.entries.get(1).nested(),"nested display");
+        check(list.entries.get(5).id==3 && list.entries.get(6).id==2 && list.entries.get(7).id==0,"categories");
+        BitSet selected=new BitSet();
+        selected.set(0); selected.set(4);
+        check(first.selected(selected)==1,"partial");
+        first.toggle(selected);
+        check(selected.cardinality()==5 && selected.get(0) && selected.get(6),"complete group");
+        check(list.fold(first)==0 && list.entries.size()==4 && first.selected(selected)==4,"collapse");
+        check(list.entries.get(1).id==3,"next group");
+        list.fold(first);
+        check(list.entries.get(4).id==1,"stable after expand");
+        first.toggle(selected);
+        check(selected.cardinality()==1 && selected.get(0),"clear only this type");
+        list.filter(rows,i->i==1 || i==4);
+        selected.clear();
+        list.groups.get(0).toggle(selected);
+        check(selected.equals(list.matches) && selected.cardinality()==2,"filtered group");
+        list.filter(rows,i->false);
+        check(list.groups.isEmpty() && list.entries.isEmpty() && list.matches.isEmpty(),"empty");
+        rows=new ArrayList<>();
+        for(int i=0;i<Request.LIMIT;i++) rows.add(row(Row.MULTI,i%2,80,-i,0));
+        list.filter(rows,i->i!=13);
+        selected.clear();
+        list.groups.get(1).toggle(selected);
+        check(selected.cardinality()==255 && selected.get(511) && !selected.get(13),"multi-page group, exclude template");
+        Request req=new Request(23,13,selected);
+        req.changes[Option.POWER.ordinal()]=0;
+        check(req.valid(23,rows.size()),"unchanged server indices");
+        System.out.println("GroupingTest OK");
+    }
+}
