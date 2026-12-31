@@ -5,7 +5,7 @@ umask 077
 source tools/setup.sh
 : "${GTNH_TEST_SERVER:?Set GTNH_TEST_SERVER to the root of an initialized GTNH 2.8.4 test server}"
 src=$GTNH_TEST_SERVER
-name=GTNH-RangeControl-1.2.0.jar
+name=GTNH-RangeControl-1.3.0.jar
 test -s "build/$name"
 lab=$(mktemp -d build/lab.XXXXXXXX)
 server=$lab/server

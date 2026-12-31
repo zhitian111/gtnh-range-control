@@ -62,13 +62,23 @@ public final class GroupingTest {
         Request links=new Request(5,-1,selected);
         links.changes[Option.OPEN.ordinal()]=5;
         check(!links.valid(5,4),"wrong page");
-        links.cables=true;
+        links.page=Row.CABLE;
         check(links.valid(5,4),"single link action");
         links.changes[Option.CLOSE.ordinal()]=4;
         check(!links.valid(5,4),"conflicting directions");
         links.changes[Option.CLOSE.ordinal()]=-1;
         links.changes[Option.OPEN.ordinal()]=6;
         check(!links.valid(5,4),"unknown direction");
+        Request exchange=new Request(5,-1,selected);
+        exchange.page=Row.CHEST;
+        check(!exchange.valid(5,4),"no cell");
+        exchange.cell=0;
+        check(exchange.valid(5,4),"valid swap");
+        exchange.changes[Option.POWER.ordinal()]=1;
+        check(!exchange.valid(5,4),"reject mixed job");
+        exchange.changes[Option.POWER.ordinal()]=-1;
+        exchange.page=0;
+        check(!exchange.valid(5,4),"reject cell on machine tab");
         System.out.println("GroupingTest OK");
     }
 }

@@ -60,7 +60,7 @@ public class Integration {
         BitSet bits=new BitSet();
         for(int x:xs) bits.set(index(x));
         Request req=new Request(job.revision,source<0?-1:index(source),bits);
-        req.cables=job.cables;
+        req.page=job.page;
         return req;
     }
     static void apply(Request req,Object... fields) {
@@ -112,6 +112,8 @@ public class Integration {
             check(row(2).get(POWER)==0,"persist single power");
             check(cable(41).isConnectedAtSide(WEST) && cable(41).isConnectedAtSide(EAST),"saved connections");
             check(tile(45).getFrontFacing()==WEST,"saved rotation");
+            check(chest(-14).func_70301_a(1).func_77969_a(appeng.api.AEApi.instance().definitions().items().cell4k().maybeStack(1).get())
+                && chest(-5).func_70301_a(1).func_82833_r().equals("partition-B"),"saved ME cells");
             System.out.println("RCLAB reload OK");
             return;
         }
@@ -188,6 +190,7 @@ public class Integration {
         check(job.changed==24,"multi-tick apply");
 
         cables();
+        cells();
         choose(0,36);
         job=new Batch(p,tool);
         finish();
@@ -202,6 +205,93 @@ public class Integration {
     static MTECable cable(int x) {
         return (MTECable)((BaseMetaPipeEntity)w.func_147438_o(x,100,0)).getMetaTileEntity();
     }
+    static appeng.tile.storage.TileChest chest(int x) {
+        return (appeng.tile.storage.TileChest)w.func_147438_o(x,100,0);
+    }
+    static Request swap(int slot,int... xs) {
+        Request req=select(-1,xs);
+        for(int i=0;i<job.stock.size();i++) if((job.stock.get(i).slots&(1L<<slot))!=0) {
+            req.cell=i;
+            return req;
+        }
+        throw new AssertionError("missing supply at "+slot);
+    }
+    static void cells() throws Exception {
+        appeng.api.IAppEngApi api=appeng.api.AEApi.instance();
+        appeng.api.definitions.IItems items=api.definitions().items();
+        for(int x=-14;x<=-5;x+=3) {
+            w.func_147468_f(x,100,0);
+            w.func_147449_b(x,100,0,api.definitions().blocks().chest().maybeBlock().get());
+            chest(x).onReady();
+        }
+        ItemStack old=items.cell1k().maybeStack(1).get();
+        appeng.api.storage.IMEInventoryHandler storage=api.registries().cell().getCellInventory(old,null,
+            appeng.api.storage.StorageChannel.ITEMS);
+        appeng.api.storage.data.IAEItemStack content=api.storage().createItemStack(new ItemStack(Items.field_151045_i,37));
+        check(storage.injectItems(content,appeng.api.config.Actionable.MODULATE,
+            new appeng.api.networking.security.BaseActionSource())==null,"write test cell");
+        chest(-14).func_70299_a(1,old);
+        chest(-11).func_70299_a(1,items.cell1k().maybeStack(1).get());
+        chest(-8).func_70299_a(1,items.cell16k().maybeStack(1).get());
+        ItemStack[] bag=p.field_71071_by.field_70462_a;
+        for(int i=1;i<36;i++) bag[i]=new ItemStack(Items.field_151045_i);
+        bag[1]=items.cell4k().maybeStack(1).get();
+        bag[2]=bag[1].func_77946_l();
+        bag[3]=bag[1].func_77946_l().func_151001_c("partition-A");
+        choose(-14,-5);
+        job=new Batch(p,tool);
+        finish();
+        check(job.targets.isEmpty(),"chests excluded from GT machines");
+        apply(Request.scan(job.revision,Row.CHEST));
+        for (int x=-14;x<=-5;x+=3)
+            System.out.println("RCLAB chest "+x+" valid="+new Target(chest(x)).valid(p,job.original)+
+                " grid="+CellSupply.permitted(chest(x),p)+" ready="+chest(x).getProxy().isReady());
+        check(job.chests() && job.errors==0 && job.targets.size()==4 && row(-5).meta==0,"chest listing");
+        check(job.stock.size()==2 && job.stock.get(0).count==2,"separate NBT supplies");
+        PacketBuffer buf=new PacketBuffer(Unpooled.buffer());
+        job.stock.get(0).write(buf);
+        CellSupply offer=CellSupply.read(buf);
+        check(buf.readableBytes()==0 && offer.slots==6 && offer.count==2 && offer.type==CellSupply.type(bag[1]),"stock sync");
+        buf.release();
+        check(!job.start(swap(1,-14,-11,-8)),"short supply");
+        ItemStack other=chest(-8).func_70301_a(1);
+        ItemStack fresh=bag[1];
+        apply(swap(1,-14,-11));
+        check(job.changed==2 && bag[1]==old && chest(-14).func_70301_a(1)==fresh &&
+            chest(-8).func_70301_a(1)==other && chest(-5).func_70301_a(1)==null,"swap only selected, full inventory");
+        storage=api.registries().cell().getCellInventory(bag[1],null,appeng.api.storage.StorageChannel.ITEMS);
+        check(storage.extractItems(content,appeng.api.config.Actionable.SIMULATE,
+            new appeng.api.networking.security.BaseActionSource()).getStackSize()==37,"old content returned");
+        Request stale=swap(3,-8);
+        ItemStack different=items.cell16k().maybeStack(1).get();
+        chest(-8).func_70299_a(1,different);
+        apply(stale);
+        check(job.skipped==1 && chest(-8).func_70301_a(1)==different,"other player changed cell");
+        stale=swap(3,-8);
+        bag[3].func_151001_c("partition-B");
+        apply(stale);
+        check(job.skipped==1 && chest(-8).func_70301_a(1)==different,"inventory changed");
+        apply(swap(3,-5));
+        check(job.changed==1 && bag[3]==null && chest(-5).func_70301_a(1).func_82833_r().equals("partition-B"),"fill empty");
+        // An AE2FC fluid cell must retain its contents when the chest switches channels.
+        ItemStack fluid=new ItemStack(com.glodblock.github.loader.ItemAndBlockHolder.CELL1K);
+        appeng.api.storage.data.IAEFluidStack water=api.storage().createFluidStack(new FluidStack(FluidRegistry.WATER,3000));
+        storage=api.registries().cell().getCellInventory(fluid,null,appeng.api.storage.StorageChannel.FLUIDS);
+        check(storage.injectItems(water,appeng.api.config.Actionable.MODULATE,
+            new appeng.api.networking.security.BaseActionSource())==null,"write fluid cell");
+        bag[3]=fluid;
+        apply(Request.scan(job.revision,Row.CHEST));
+        apply(swap(3,-8));
+        check(chest(-8).func_70301_a(1)==fluid && bag[3]==different,"insert fluid cell");
+        apply(swap(3,-8));
+        check(chest(-8).func_70301_a(1)==different && bag[3]==fluid,"return fluid cell");
+        storage=api.registries().cell().getCellInventory(bag[3],null,appeng.api.storage.StorageChannel.FLUIDS);
+        check(storage.extractItems(water,appeng.api.config.Actionable.SIMULATE,
+            new appeng.api.networking.security.BaseActionSource()).getStackSize()==3000,"fluid content returned");
+        System.out.println("RCLAB fluid cell exchange OK");
+        System.out.println("RCLAB ME cell exchange OK");
+    }
+
     static void cables() throws Exception {
         int id=0;
         while(!(GregTechAPI.METATILEENTITIES[id] instanceof MTECable)) id++;
@@ -220,9 +310,9 @@ public class Integration {
         // Initially 45 has two possible cables.
         choose(41,60);
         job=new Batch(p,tool); finish();
-        check(!job.cables && job.targets.stream().noneMatch(t->t.row.kind==Row.CABLE),"separate scans");
-        apply(Request.scan(job.revision,true));
-        check(job.cables && job.targets.size()==10 && job.errors==0,"scan cables");
+        check(!job.cables() && job.targets.stream().noneMatch(t->t.row.kind==Row.CABLE),"separate scans");
+        apply(Request.scan(job.revision,Row.CABLE));
+        check(job.cables() && job.targets.size()==10 && job.errors==0,"scan cables");
         for(Target t:job.targets) {
             PacketBuffer buf=new PacketBuffer(Unpooled.buffer());
             t.row.write(buf);
@@ -263,7 +353,7 @@ public class Integration {
         check(job.changed==0 && !cable(46).isConnectedAtSide(EAST),"removed neighbour not opened to air");
         place(47,ENERGY_HATCH_LV);
         tile(47).setFrontFacing(WEST);
-        apply(Request.scan(job.revision,true));
+        apply(Request.scan(job.revision,Row.CABLE));
         check(row(46).get(ENERGY)==EAST.flag,"prepare shutter");
         gregtech.common.covers.CoverShutter shutter=(gregtech.common.covers.CoverShutter)
             gregtech.api.covers.CoverRegistry.buildCover(gregtech.api.enums.ItemList.Cover_Shutter.get(1),WEST,tile(47));
@@ -272,19 +362,19 @@ public class Integration {
         apply(select(-1,46),ENERGY,0);
         check(job.changed==0 && (row(46).blocked&EAST.flag)!=0,"shutter changed after preview");
         tile(47).detachCover(WEST);
-        apply(Request.scan(job.revision,true));
+        apply(Request.scan(job.revision,Row.CABLE));
         check(row(46).get(ENERGY)==EAST.flag,"uncovered");
         tile(47).setColorization((byte)1);
         ((BaseMetaPipeEntity)w.func_147438_o(46,100,0)).setColorization((byte)2);
         apply(select(-1,46),ENERGY,0);
         check(job.changed==0 && (row(46).blocked&EAST.flag)!=0,"colour mismatch");
         w.func_147468_f(46,100,0);
-        apply(Request.scan(job.revision,true));
+        apply(Request.scan(job.revision,Row.CABLE));
         check(row(44).get(ALIGN)==EAST.flag,"unique neighbour");
         apply(select(-1,44),ALIGN,0);
         check(tile(45).getFrontFacing()==WEST && cable(44).isConnectedAtSide(EAST),"rotate and connect");
-        apply(Request.scan(job.revision,false));
-        check(!job.cables && job.targets.size()==1,"return to machines");
+        apply(Request.scan(job.revision,0));
+        check(!job.cables() && job.targets.size()==1,"return to machines");
         System.out.println("RCLAB cables OK");
     }
 }

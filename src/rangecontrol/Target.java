@@ -12,16 +12,28 @@ import gregtech.common.tileentities.machines.*;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.World;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.item.ItemStack;
+import appeng.tile.storage.TileChest;
 import serverutils.data.ClaimedChunks;
 import static rangecontrol.Option.*;
 
 final class Target {
     final CommonBaseMetaTileEntity tile;
+    final TileChest chest;
+    ItemStack originalCell;
     CableLinks links;
     final IMetaTileEntity machine;
     final Row row=new Row();
 
+    Target(TileChest t) {
+        tile=null; machine=null; chest=t;
+        row.x=t.field_145851_c; row.y=t.field_145848_d; row.z=t.field_145849_e;
+        row.kind=Row.CHEST;
+    }
+
     Target(CommonBaseMetaTileEntity t) {
+        chest=null;
         tile=t;
         machine=t.getMetaTileEntity();
         row.x=t.field_145851_c; row.y=t.field_145848_d; row.z=t.field_145849_e;
@@ -36,18 +48,25 @@ final class Target {
         int x=row.x,y=row.y,z=row.z;
         World w=p.field_70170_p;
         if (row.kind==0 || box==null || !box.contains(x,y,z) ||
-            !w.func_72863_F().func_73149_a(x>>4,z>>4) || w.func_147438_o(x,y,z)!=tile ||
+            !w.func_72863_F().func_73149_a(x>>4,z>>4)) return false;
+        if (chest!=null) return w.func_147438_o(x,y,z)==chest && !chest.func_145837_r()
+            && editable(p,chest,1) && CellSupply.permitted(chest,p);
+        if (w.func_147438_o(x,y,z)!=tile ||
             tile.func_145837_r() || tile.getMetaTileEntity()!=machine || tile.getMetaTileID()!=row.meta ||
             !tile.canAccessData()) return false;
         return accessible(p,tile,1);
     }
 
     static boolean accessible(EntityPlayer p,CommonBaseMetaTileEntity tile,int side) {
-        World w=p.field_70170_p;
-        int x=tile.field_145851_c,y=tile.field_145848_d,z=tile.field_145849_e;
         if (tile.func_145837_r() || !tile.canAccessData() || !tile.getMetaTileEntity().isAccessAllowed(p)) return false;
         if (tile instanceof BaseMetaTileEntity && ((BaseMetaTileEntity)tile).privateAccess() && !(tile.getOwnerUuid()!=null ?
             tile.getOwnerUuid().equals(p.func_110124_au()) : p.func_70005_c_().equals(tile.getOwnerName()))) return false;
+        return editable(p,tile,side);
+    }
+
+    private static boolean editable(EntityPlayer p,TileEntity tile,int side) {
+        World w=p.field_70170_p;
+        int x=tile.field_145851_c,y=tile.field_145848_d,z=tile.field_145849_e;
         return w.func_72962_a(p,x,y,z) && p.func_82247_a(x,y,z,side,p.func_70694_bm()) &&
             !MinecraftServer.func_71276_C().func_96290_a(w,x,y,z,p) &&
             !ClaimedChunks.blockBlockInteractions(p,x,y,z,0) && !ClaimedChunks.blockItemUse(p,x,y,z);

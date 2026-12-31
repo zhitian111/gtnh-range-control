@@ -23,8 +23,8 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 
-@Mod(modid="rangecontrol", name="GTNH Range Control", version="1.2.0", acceptedMinecraftVersions="[1.7.10]",
-    dependencies="required-after:gregtech;required-after:modularui2;required-after:serverutilities")
+@Mod(modid="rangecontrol", name="GTNH Range Manipulator", version="1.3.0", acceptedMinecraftVersions="[1.7.10]",
+    dependencies="required-after:gregtech;required-after:appliedenergistics2;required-after:modularui2;required-after:serverutilities")
 public final class RangeControl {
     public static Tool tool;
     static final org.apache.logging.log4j.Logger LOG=org.apache.logging.log4j.LogManager.getLogger("RangeControl");
@@ -93,6 +93,7 @@ public final class RangeControl {
             lines.add("§b右键方块 §7选 A、B，再次选择重设范围");
             lines.add("§b右键空气 / 潜行右键方块 §7打开设备列表");
             lines.add("§b潜行右键空气 §7清空选区");
+            lines.add("§b箱子页 §7用背包元件批量更换 ME 箱子存储元件");
             NBTTagCompound tag = data(s);
             for (String key : new String[]{"a","b"}) {
                 int[] v = tag.func_74759_k(key);
@@ -117,7 +118,7 @@ public final class RangeControl {
     }
 
     static void tell(EntityPlayer p, String text) {
-        p.func_145747_a(new ChatComponentText("§b[范围控制器] §f" + text));
+        p.func_145747_a(new ChatComponentText("§b[范围操纵者] §f" + text));
     }
     static NBTTagCompound data(ItemStack s) {
         return s.func_77978_p() == null ? new NBTTagCompound() : s.func_77978_p().func_74775_l("range");

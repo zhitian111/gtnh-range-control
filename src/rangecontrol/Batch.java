@@ -5,6 +5,8 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 import gregtech.api.metatileentity.*;
+import appeng.tile.storage.TileChest;
+import net.minecraft.tileentity.TileEntity;
 
 // One per open container. Only the server tick reads the world.
 final class Batch {
@@ -15,7 +17,11 @@ final class Batch {
     final Box original;
     int revision=new Random().nextInt();
     int changed,skipped,failed,unloaded,denied,errors;
-    boolean truncated,ready,cables;
+    boolean truncated,ready;
+    int page;
+    List<CellSupply> stock=Collections.emptyList();
+    boolean cables() { return page==Row.CABLE; }
+    boolean chests() { return page==Row.CHEST; }
     int changedFaces;
     private int cx,cz,next;
     private Request job;
@@ -39,8 +45,9 @@ final class Batch {
     }
     boolean start(Request req) {
         if (!ready || !active() || req==null || !req.valid(revision,targets.size())) return false;
-        if (!req.selected.isEmpty() && cables!=req.cables) return false;
-        cables=req.cables;
+        if (!req.selected.isEmpty() && page!=req.page) return false;
+        if (req.cell>=0 && (req.cell>=stock.size() || stock.get(req.cell).count<req.selected.cardinality())) return false;
+        page=req.page;
         changed=skipped=failed=changedFaces=0;
         ready=false;
         if (req.selected.isEmpty()) scan();
@@ -59,12 +66,13 @@ final class Batch {
     private void scanTick() {
         int chunks=0;
         // A cable also checks its six neighbours and sometimes the other faces of a hatch.
-        int budget=cables?16:128;
+        int budget=cables()?16:chests()?32:128;
         for (int count=0;count<budget;) {
             if (tiles.hasNext()) {
                 Object t=tiles.next();
                 count++;
-                if (cables ? t instanceof BaseMetaPipeEntity : t instanceof BaseMetaTileEntity) consider((CommonBaseMetaTileEntity)t);
+                if (chests() ? t instanceof TileChest : cables() ? t instanceof BaseMetaPipeEntity : t instanceof BaseMetaTileEntity)
+                    consider((TileEntity)t);
                 if (truncated) break;
             } else if (cx>(original.x1>>4)) break;
             else {
@@ -81,21 +89,26 @@ final class Batch {
         tiles=Collections.emptyList().iterator();
         targets.sort(Comparator.comparingInt((Target t)->t.row.kind).thenComparingInt(t->t.row.meta)
             .thenComparingInt(t->t.row.y).thenComparingInt(t->t.row.x).thenComparingInt(t->t.row.z));
-        if (cables) {
+        if (cables()) {
             Map<CommonBaseMetaTileEntity,Integer> ids=new IdentityHashMap<>();
             for (int i=0;i<targets.size();i++) ids.put(targets.get(i).tile,i);
             for (int i=0;i<targets.size();i++) targets.get(i).links.indexPeers(ids,i);
         }
+        stock=chests()?CellSupply.scan(player):Collections.emptyList();
         ready=true;
     }
-    private void consider(CommonBaseMetaTileEntity tile) {
+    private void consider(TileEntity tile) {
         if (!original.contains(tile.field_145851_c,tile.field_145848_d,tile.field_145849_e)) return;
         try {
-            Target t=new Target(tile);
-            if (t.row.kind==0 || cables!=(t.row.kind==Row.CABLE)) return;
+            Target t=chests()?new Target((TileChest)tile):new Target((CommonBaseMetaTileEntity)tile);
+            if (t.row.kind==0 || cables()!=(t.row.kind==Row.CABLE)) return;
             if (!t.valid(player,original)) { denied++; return; }
             if (targets.size()>=Request.LIMIT) { truncated=true; return; }
-            if (cables) t.links=new CableLinks(t,player,original);
+            if (cables()) t.links=new CableLinks(t,player,original);
+            else if (chests()) {
+                t.originalCell=t.chest.func_70301_a(CellSupply.SLOT);
+                t.row.meta=CellSupply.type(t.originalCell);
+            }
             else {
                 t.inspect(t.row);
                 BaseMetaTileEntity base=(BaseMetaTileEntity)tile;
@@ -103,22 +116,22 @@ final class Batch {
             }
             targets.add(t);
         } catch (Exception | LinkageError e) {
-            if (++errors==1) RangeControl.LOG.warn("Unable to inspect GT machine",e);
+            if (++errors==1) RangeControl.LOG.warn("Unable to inspect device",e);
         }
     }
     private void applyTick() {
         Target source=job.source<0?null:targets.get(job.source);
-        for (int i=0;i<16;i++) {
+        for (int i=0;i<(chests()?4:16);i++) {
             int index=job.selected.nextSetBit(next);
             if (index<0) { job=null; scan(); return; }
             next=index+1;
             Target t=targets.get(index);
             try {
                 if (t.valid(player,original) && (source==null || source.valid(player,original))
-                        && (cables ? connect(t) : t.apply(job.changes,source))) changed++;
+                        && (chests() ? stock.get(job.cell).install(player,t) : cables() ? connect(t) : t.apply(job.changes,source))) changed++;
                 else skipped++;
             } catch (Exception | LinkageError e) {
-                if (++failed==1) RangeControl.LOG.warn("GT settings failed at "+t.row.coords(),e);
+                if (++failed==1) RangeControl.LOG.warn("Batch operation failed at "+t.row.coords(),e);
             }
         }
     }
@@ -128,11 +141,11 @@ final class Batch {
         return n>0;
     }
     String summary() {
-        String s=(cables?"线缆 ":"设备 ")+targets.size()+(truncated?"（列表已截断）":"");
+        String s=(chests()?"ME 箱子 ":cables()?"线缆 ":"设备 ")+targets.size()+(truncated?"（列表已截断）":"");
         if (unloaded>0) s+=" 未载区块 "+unloaded;
         if (denied>0) s+=" 无权/失效 "+denied;
         if (errors>0) s+=" 读取失败 "+errors;
-        if (changed+skipped+failed>0) s+="  已改 "+changed+(cables?" 根 / "+changedFaces+" 处":"")+" 跳过 "+skipped+" 失败 "+failed;
+        if (changed+skipped+failed>0) s+="  已改 "+changed+(cables()?" 根 / "+changedFaces+" 处":"")+" 跳过 "+skipped+" 失败 "+failed;
         return s;
     }
 }

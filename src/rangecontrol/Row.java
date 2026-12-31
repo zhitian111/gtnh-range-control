@@ -5,7 +5,7 @@ import net.minecraft.network.PacketBuffer;
 import java.io.IOException;
 
 final class Row {
-    static final int MULTI=1, SINGLE=2, ME=3, CABLE=4;
+    static final int MULTI=1, SINGLE=2, ME=3, CABLE=4, CHEST=5;
     // Six-bit face masks in ForgeDirection order. Peer indices refer to the sorted server list.
     int connected,wrong,blocked,energyFaces;
     int[] peers;

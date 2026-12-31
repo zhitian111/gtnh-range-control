@@ -23,9 +23,10 @@ import static rangecontrol.Option.*;
 
 @SideOnly(Side.CLIENT)
 final class Dashboard {
-    private static final String[] KINDS={"机器","多方块","单方块","ME","线缆"};
+    private static final String[] KINDS={"机器","多块","单块","ME舱","线缆","箱子"};
     private static final String[] FILTERS={"全部线缆","待接能源","朝向不符","连接受阻","已接能源"};
-    private int cableFilter;
+    private int cableFilter,cell=-1;
+    private boolean emptyOnly;
     private static final int TOP=68, STEP=25;
     private final Session session;
     private final List<Row> rows;
@@ -67,7 +68,7 @@ final class Dashboard {
         p.size(w,h);
         p.background((ctx,x,y,width,height,theme)->drawPanel());
         action(w-51,5,43,15,()->"刷新",()->"重新扫描并清空选择",b->
-            session.submit(Request.scan(session.revision,session.cables)));
+            session.submit(Request.scan(session.revision,session.page)));
         for (int i=0;i<KINDS.length;i++) {
             final int k=i;
             int start=left*k/KINDS.length, end=left*(k+1)/KINDS.length;
@@ -78,11 +79,13 @@ final class Dashboard {
             },()->"显示"+KINDS[k]+"，清空原选择",b->{
                 if(kind==k) return;
                 kind=k;
-                if ((k==Row.CABLE)!=session.cables) {
+                int target=k==Row.CABLE || k==Row.CHEST?k:0;
+                if (target!=session.page) {
+                    emptyOnly=false;
                     cableFilter=0;
                     query="";
                     search.setText("");
-                    session.submit(Request.scan(session.revision,k==Row.CABLE));
+                    session.submit(Request.scan(session.revision,target));
                 } else filter();
             });
         }
@@ -103,20 +106,27 @@ final class Dashboard {
         }
         action(w-41,26,33,16,()->"重置",()->"清除未提交的设置",b->reset());
         action(rx,45,62,20,()->source<0?"ME 取样":"模板 #"+(source+1),
-            ()->source<0 || session.busy?"先单选一台 ME 输入舱或总线":names.get(source)+" "+rows.get(source).coords()+"，点击取消",b->sample()).setEnabledIf(btn->!session.cables);
+            ()->source<0 || session.busy?"先单选一台 ME 输入舱或总线":names.get(source)+" "+rows.get(source).coords()+"，点击取消",b->sample()).setEnabledIf(btn->session.page==0);
         field(number,rx+65,45,right-65,10,"设定值");
-        number.setEnabledIf(btn->!session.cables);
+        number.setEnabledIf(btn->session.page==0);
         action(rx,45,62,20,()->FILTERS[cableFilter],()->"切换连接状态筛选，右键反向切换",b->{
             cableFilter=Math.floorMod(cableFilter+(b==0?1:-1),FILTERS.length);
             filter();
-        }).setEnabledIf(btn->session.cables);
-        action(rx+65,45,right-65,20,()->"高亮选中",()->"关闭界面后手持控制器，显示选中线缆 30 秒",b->{
+        }).setEnabledIf(btn->session.cables());
+        action(rx+65,45,right-65,20,()->"高亮选中",()->"关闭界面后手持范围操纵者，显示选中线缆 30 秒",b->{
             Outline.highlight(rows,selected);
             hint=selected.isEmpty()?"已清除高亮":"已高亮 "+selected.cardinality()+" 根，关闭界面查看";
-        }).setEnabledIf(btn->session.cables);
+        }).setEnabledIf(btn->session.cables());
+        action(rx,45,62,20,()->emptyOnly?"只装空箱":"更换已有",()->"切换已有元件和空槽，清空选择",b->{
+            emptyOnly=!emptyOnly;
+            filter();
+        }).setEnabledIf(btn->session.chests());
+        action(rx+65,45,right-65,20,()->"背包元件",()->"右侧按元件数据分组，悬停查看来源格。点击重扫背包和箱子",
+            b->session.submit(Request.scan(session.revision,Row.CHEST))).setEnabledIf(btn->session.chests());
         for(int i=0;i<perPage;i++) addDevice(i);
         for(int i=0;i<perSettings;i++) {
             final int slot=i;
+            addCell(slot);
             button(rx,TOP+18*i,right,17,(x,y,bw,bh,over)->drawOption(slot,over),()->settingTip(slot),b->edit(slot,b))
                 .onMouseScrolled((dir,amount)->turn(true,dir.isUp()?-1:1))
                 .setEnabledIf(btn->option(slot)!=null);
@@ -137,30 +147,45 @@ final class Dashboard {
         GuiDraw.drawHorizontalGradientRect(2,2,w-4,21,0xff183942,0xff19293c);
         rect(2,2,2,21,MINT);
         logo(9,6);
-        text("范围控制器",30,8,TEXT);
+        text("范围操纵者",30,8,TEXT);
         int n=devices.matches.cardinality();
         if(!session.busy) {
-            text(devices.groups.size()+" 种  /  "+n+(session.cables?" 根":" 台"),88,8,SOFT);
+            text(devices.groups.size()+" 种  /  "+n+(session.cables()?" 根":" 台"),88,8,SOFT);
             right("已选 "+selected.cardinality()+" / "+n,w-60,8,MINT);
         }
         rect(rx-5,26,1,nav-10,LINE);
         sliders(rx+3,30,preview?GOLD:MINT);
-        text(preview?"核对更改":session.cables?"线缆管理":"设备设置",rx+20,30,TEXT);
+        text(preview?"核对更改":session.chests()?"新元件":session.cables()?"线缆管理":"设备设置",rx+20,30,TEXT);
         if(!options.isEmpty()) text(""+options.size(),rx+62,30,SOFT);
         rect(8,TOP,left,nav-TOP-1,WELL);
         rect(rx,TOP,right,nav-TOP-1,WELL);
         int mid=(TOP+nav)/2;
-        if(session.busy || n==0) center(session.busy?"正在同步…":session.cables?"没有匹配的线缆":"没有匹配的设备",8,mid-5,left,MUTED);
+        if(session.busy || n==0) center(session.busy?"正在同步…":session.chests()?(emptyOnly?"没有匹配的空箱":"没有已装元件的箱子"):session.cables()?"没有匹配的线缆":"没有匹配的设备",8,mid-5,left,MUTED);
         if(!session.busy && selected.isEmpty()) {
             int x=rx+right/2;
             box(x-13,mid-48,26,25,LINE,CARD);
             sliders(x-6,mid-40,MINT);
-            center("选择设备后配置",rx,mid-14,right,TEXT);
+            center(session.chests()?"选择箱子后挑选新元件":"选择设备后配置",rx,mid-14,right,TEXT);
             center("左键勾选    右键单选",rx,mid+5,right,SOFT);
             center("点击组名可整组选择",rx,mid+20,right,SOFT);
             center("箭头展开或收起坐标",rx,mid+35,right,MUTED);
         }
-        if(!session.busy && session.cables && !selected.isEmpty() && (preview || options.isEmpty())) {
+        if(!session.busy && session.chests() && !selected.isEmpty()) {
+            if(session.stock.isEmpty()) {
+                center("背包里没有存储元件",rx,mid-10,right,GOLD);
+                center("补货后点击刷新",rx,mid+6,right,SOFT);
+            } else if(preview) {
+                int amount=selected.cardinality();
+                center((emptyOnly?"装入空箱 ":"更换元件 ")+amount+" 个",rx,TOP+34,right,MINT);
+                center("背包提供 "+amount+" 枚",rx,TOP+52,right,SOFT);
+                if(!emptyOnly) {
+                    center("退回旧元件 "+amount+" 枚",rx,TOP+72,right,GOLD);
+                    center("内容保留在旧元件内",rx,TOP+89,right,GOLD);
+                }
+                center("悬停元件查看背包位置",rx,TOP+108,right,MUTED);
+            }
+        }
+        if(!session.busy && session.cables() && !selected.isEmpty() && (preview || options.isEmpty())) {
             int needed=0,wrong=0,blocked=0,linked=0;
             for(int i=selected.nextSetBit(0);i>=0;i=selected.nextSetBit(i+1)) {
                 Row r=rows.get(i);
@@ -185,6 +210,7 @@ final class Dashboard {
         text(fit(msg,space),statusX,h-18,preview?GOLD:hint.isEmpty()?SOFT:MINT);
     }
     private int edits() {
+        if(session.chests()) return cell>=0 && !selected.isEmpty()?1:0;
         int n=0;
         for(int v:draft) if(v>=0)n++;
         return n;
@@ -223,7 +249,9 @@ final class Dashboard {
             .overlay((c,a,b,d,e,t)->center((settings?"设置  ":"设备  ")+((settings?settingsPage:page)+1)+" / "+pages(settings),a,b+3,d,SOFT)));
     }
     private int pages(boolean settings) {
-        int n=settings?options.size():devices.entries.size(),size=settings?perSettings:perPage;
+        int size=settings?perSettings:perPage;
+        int n=settings?options.size():devices.entries.size();
+        if(settings && session.chests() && !preview && !selected.isEmpty()) n=session.stock.size();
         return Math.max(1,(n+size-1)/size);
     }
     private boolean turn(boolean settings,int step) {
@@ -235,10 +263,12 @@ final class Dashboard {
     }
 
     private void reload() {
-        if(session.cables) kind=Row.CABLE;
-        else if(kind==Row.CABLE) kind=0;
+        if(session.page!=0) kind=session.page;
+        else if(kind==Row.CABLE || kind==Row.CHEST) kind=0;
         names.clear(); types.clear(); icons.clear();
+        for(CellSupply group:session.stock) cellType(group.type);
         for (Row r:rows) {
+            if(r.kind==Row.CHEST) cellType(r.meta);
             if (!types.containsKey(r.meta)) {
                 String type="GT "+r.meta;
                 if (r.meta>=0 && r.meta<GregTechAPI.METATILEENTITIES.length && GregTechAPI.METATILEENTITIES[r.meta]!=null) {
@@ -258,7 +288,8 @@ final class Dashboard {
         page=0;
         devices.filter(rows,i->{
             Row r=rows.get(i);
-            if (session.cables && !matchesCable(r)) return false;
+            if (session.cables() && !matchesCable(r)) return false;
+            if (session.chests() && (r.meta==0)!=emptyOnly) return false;
             return i!=source && (kind==0 || kind==r.kind) &&
                 (names.get(i)+" "+r.coords()+" "+r.meta+" #"+(i+1)).toLowerCase(Locale.ROOT).contains(query);
         });
@@ -274,7 +305,7 @@ final class Dashboard {
         }
     }
     private void reset() {
-        hint=""; preview=false; settingsPage=0; options.clear();
+        hint=""; cell=-1; preview=false; settingsPage=0; options.clear();
         Arrays.fill(draft,-1);
         for (Option o:ALL) if (count(o,-1)>0) options.add(o);
     }
@@ -333,13 +364,13 @@ final class Dashboard {
         int x=offset+41;
         if(en.header()) {
             text(fit(types.get(g.meta),left-x-28),x,3,TEXT);
-            text("已选 "+n+" / "+total+(session.cables?" 根":" 台"),x,14,accent);
+            text("已选 "+n+" / "+total+(session.cables()?" 根":" 台"),x,14,accent);
             return;
         }
         Row r=rows.get(en.id);
-        String state=r.kind==Row.ME?"ME":r.get(POWER)==1?"开":"关";
+        String state=r.kind==Row.CHEST?(r.meta==0?"空":"盘"):r.kind==Row.ME?"ME":r.get(POWER)==1?"开":"关";
         int color=r.kind==Row.ME?LILAC:r.get(POWER)==1?MINT:SOFT;
-        if (session.cables) {
+        if (session.cables()) {
             state=r.cableState();
             color=state.equals("已接")?MINT:state.equals("线缆")?SOFT:GOLD;
         }
@@ -355,10 +386,12 @@ final class Dashboard {
     private String deviceTip(int slot) {
         DeviceList.Entry en=entry(slot);
         if(en==null) return "";
+        if(session.chests()) return types.get(en.group.meta)+(en.header()?"\n点击整组选取，右键仅选此组":
+            "\nME 箱子  "+rows.get(en.id).coords()+"\n左键勾选，右键仅选此箱");
         if(en.header()) return types.get(en.group.meta)+"  GT "+en.group.meta+
             "\n点击整组选取或取消，右键仅选此组";
         Row r=rows.get(en.id);
-        if (session.cables) {
+        if (session.cables()) {
             String tip=names.get(en.id)+"   "+r.coords()+"\n已有连接 "+Row.directions(r.connected)
                 +"\n能源仓待接 "+Row.directions(Math.max(0,r.get(ENERGY)))+"   已接 "+Row.directions(r.energyFaces&r.connected)
                 +"\n朝向不符 "+Row.directions(r.wrong)+"   受阻 "+Row.directions(r.blocked);
@@ -460,20 +493,86 @@ final class Dashboard {
         if (v>=0 && (o==FILTER || o==AUTO)) draft[(o==AUTO?FILTER:AUTO).ordinal()]=-1;
         hint=v<0?"":o.help;
     }
+    private void cellType(int key) {
+        if(types.containsKey(key)) return;
+        ItemStack item=key==0?appeng.api.AEApi.instance().definitions().blocks().chest().maybeStack(1).orNull()
+            :new ItemStack(net.minecraft.item.Item.func_150899_d(key>>>16),1,key&65535);
+        String title=key==0?"ME 箱子 · 空槽":item.func_82833_r().replaceAll("§.","");
+        types.put(key,title);
+        if(item!=null) icons.put(key,new ItemDrawable(item));
+    }
+
+    private int stockIndex(int slot) {
+        if(session.busy || !session.chests() || selected.isEmpty()) return -1;
+        int i=preview?(slot==0?cell:-1):settingsPage*perSettings+slot;
+        return i<session.stock.size()?i:-1;
+    }
+
+    private void addCell(int slot) {
+        ButtonWidget<?> btn=button(rx,TOP+18*slot,right,17,(x,y,bw,bh,over)->{
+            int i=stockIndex(slot);
+            if(i<0) return;
+            CellSupply group=session.stock.get(i);
+            boolean chosen=i==cell;
+            rect(0,0,bw,bh,over?HOVER:chosen?ACTIVE:CARD);
+            if(chosen) rect(0,0,2,bh,preview?GOLD:MINT);
+            String n="×"+group.count;
+            String label=types.get(group.type);
+            text(fit(label,bw-width(n)-30),21,4,chosen?MINT:TEXT);
+            right(n,bw-4,4,group.count<selected.cardinality()?GOLD:SOFT);
+        },()->{
+            int i=stockIndex(slot);
+            if(i<0) return "";
+            CellSupply group=session.stock.get(i);
+            StringBuilder slots=new StringBuilder();
+            for(int j=0;j<36;j++) if((group.slots&(1L<<j))!=0)
+                slots.append(j<9?" 快捷":" 背包").append(j<9?j+1:j-8);
+            return types.get(group.type)+" ×"+group.count+"\n来源"+slots+
+                "\n按完整元件数据分组，旧元件和内容退回背包\n左键选择，右键取消";
+        },b->{
+            if(preview) return;
+            cell=b==1?-1:stockIndex(slot);
+            hint=cell<0?"":types.get(session.stock.get(cell).type)+" ×"+selected.cardinality();
+        });
+        btn.overlay((ctx,a,b,d,e,t)->{
+            int i=stockIndex(slot);
+            if(i>=0) icons.get(session.stock.get(i).type).draw(ctx,3,1,15,15);
+        });
+        btn.onMouseScrolled((dir,amount)->turn(true,dir.isUp()?-1:1))
+            .setEnabledIf(b->stockIndex(slot)>=0);
+    }
+
+    private void submitCells() {
+        if(cell<0 || selected.isEmpty()) { hint="先选箱子，再选背包元件";return; }
+        if(session.stock.get(cell).count<selected.cardinality()) { hint="元件不足，请减少选择或补货后刷新";return; }
+        if(!preview) {
+            preview=true;
+            settingsPage=0;
+            hint="请核对箱子和新元件，内容留在旧元件内";
+            return;
+        }
+        Request req=new Request(session.revision,-1,selected);
+        req.page=Row.CHEST;
+        req.cell=cell;
+        hint="";
+        session.submit(req);
+    }
+
     private void submit() {
+        if(session.chests()) { submitCells();return; }
         if (!preview) {
             List<Option> edits=new ArrayList<>();
             for (Option o:options) if (draft[o.ordinal()]>=0) edits.add(o);
             if (edits.isEmpty()) {hint="请先选设备并修改至少一项设置";return;}
             options.clear(); options.addAll(edits); settingsPage=0; preview=true;
             hint="已选 "+selected.cardinality()+" 台，拟改 "+options.size()+" 项，请核对各页";
-            if (session.cables) hint="仅执行所选操作，检查方向后再确认";
+            if (session.cables()) hint="仅执行所选操作，检查方向后再确认";
             if (edits.contains(AUTO) || edits.contains(FILTER) || edits.contains(CIRCUIT)) hint="注意：可能清空或覆盖过滤列表或电路";
             if (edits.contains(VOID) && draft[VOID.ordinal()]>0) hint="注意：溢出产物可能被永久销毁";
             return;
         }
         Request req=new Request(session.revision,options.contains(FILTER)||options.contains(CIRCUIT)?source:-1,selected);
-        req.cables=session.cables;
+        req.page=session.page;
         System.arraycopy(draft,0,req.changes,0,draft.length);
         hint="";
         session.submit(req);
