@@ -12,7 +12,7 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.PacketBuffer;
 
-/** One group of identical cells in the player's main inventory, captured at scan time. */
+/** One group of identical cells or data sticks in the player's main inventory, captured at scan time. */
 final class CellSupply {
     static final int SLOT=1; // Slot 0 is the ME chest's import buffer.
     final int type;
@@ -45,16 +45,26 @@ final class CellSupply {
             && ItemStack.func_77970_a(sample,stack);
     }
 
-    static List<CellSupply> scan(EntityPlayer player) {
+    boolean offers(int slot,ItemStack stack) {
+        return (slots&(1L<<slot))!=0 && matches(stack);
+    }
+
+    boolean blank;
+    int recipeOutput;
+    static List<CellSupply> scan(EntityPlayer player,boolean sticks) {
         List<CellSupply> stocks=new ArrayList<>();
         ItemStack[] bag=player.field_71071_by.field_70462_a;
         for(int i=0;i<Math.min(36,bag.length);i++) {
             ItemStack s=bag[i];
-            if(s==null || s.field_77994_a<1 || !AEApi.instance().registries().cell().isCellHandled(s)) continue;
+            if(sticks ? !StickSlots.stick(s) :
+                s==null || s.field_77994_a<1 || !AEApi.instance().registries().cell().isCellHandled(s)) continue;
             CellSupply stock=null;
             for(CellSupply group:stocks) if(group.matches(s)) { stock=group; break; }
             if(stock==null) {
                 stock=new CellSupply(type(s),s.func_77946_l());
+                stock.blank=sticks && s.func_77978_p()==null;
+                if(sticks && !stock.blank)
+                    stock.recipeOutput=type(gregtech.api.util.AssemblyLineUtils.getDataStickOutput(s));
                 stocks.add(stock);
             }
             stock.slots|=1L<<i;

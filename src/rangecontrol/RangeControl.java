@@ -23,7 +23,7 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 
-@Mod(modid="rangecontrol", name="GTNH Range Manipulator", version="1.3.0", acceptedMinecraftVersions="[1.7.10]",
+@Mod(modid="rangecontrol", name="GTNH Range Manipulator", version="1.4.0", acceptedMinecraftVersions="[1.7.10]",
     dependencies="required-after:gregtech;required-after:appliedenergistics2;required-after:modularui2;required-after:serverutilities")
 public final class RangeControl {
     public static Tool tool;

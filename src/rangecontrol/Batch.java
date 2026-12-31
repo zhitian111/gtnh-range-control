@@ -22,7 +22,8 @@ final class Batch {
     List<CellSupply> stock=Collections.emptyList();
     boolean cables() { return page==Row.CABLE; }
     boolean chests() { return page==Row.CHEST; }
-    int changedFaces;
+    boolean data() { return page==Row.DATA; }
+    int changedFaces,changedSticks;
     private int cx,cz,next;
     private Request job;
     private Iterator<?> tiles=Collections.emptyList().iterator();
@@ -46,9 +47,9 @@ final class Batch {
     boolean start(Request req) {
         if (!ready || !active() || req==null || !req.valid(revision,targets.size())) return false;
         if (!req.selected.isEmpty() && page!=req.page) return false;
-        if (req.cell>=0 && (req.cell>=stock.size() || stock.get(req.cell).count<req.selected.cardinality())) return false;
+        if (req.cell>=0 && (req.cell>=stock.size() || (chests() && stock.get(req.cell).count<req.selected.cardinality()))) return false;
         page=req.page;
-        changed=skipped=failed=changedFaces=0;
+        changed=skipped=failed=changedFaces=changedSticks=0;
         ready=false;
         if (req.selected.isEmpty()) scan();
         else { job=req; next=0; }
@@ -94,17 +95,18 @@ final class Batch {
             for (int i=0;i<targets.size();i++) ids.put(targets.get(i).tile,i);
             for (int i=0;i<targets.size();i++) targets.get(i).links.indexPeers(ids,i);
         }
-        stock=chests()?CellSupply.scan(player):Collections.emptyList();
+        stock=(chests() || data())?CellSupply.scan(player,data()):Collections.emptyList();
         ready=true;
     }
     private void consider(TileEntity tile) {
         if (!original.contains(tile.field_145851_c,tile.field_145848_d,tile.field_145849_e)) return;
         try {
             Target t=chests()?new Target((TileChest)tile):new Target((CommonBaseMetaTileEntity)tile);
-            if (t.row.kind==0 || cables()!=(t.row.kind==Row.CABLE)) return;
+            if (t.row.kind==0 || data()!=(t.row.kind==Row.DATA) || cables()!=(t.row.kind==Row.CABLE)) return;
             if (!t.valid(player,original)) { denied++; return; }
             if (targets.size()>=Request.LIMIT) { truncated=true; return; }
-            if (cables()) t.links=new CableLinks(t,player,original);
+            if (data()) t.sticks=new StickSlots(t);
+            else if (cables()) t.links=new CableLinks(t,player,original);
             else if (chests()) {
                 t.originalCell=t.chest.func_70301_a(CellSupply.SLOT);
                 t.row.meta=CellSupply.type(t.originalCell);
@@ -121,19 +123,24 @@ final class Batch {
     }
     private void applyTick() {
         Target source=job.source<0?null:targets.get(job.source);
-        for (int i=0;i<(chests()?4:16);i++) {
+        for (int i=0;i<(chests() || data()?4:16);i++) {
             int index=job.selected.nextSetBit(next);
             if (index<0) { job=null; scan(); return; }
             next=index+1;
             Target t=targets.get(index);
             try {
                 if (t.valid(player,original) && (source==null || source.valid(player,original))
-                        && (chests() ? stock.get(job.cell).install(player,t) : cables() ? connect(t) : t.apply(job.changes,source))) changed++;
+                        && (data() ? transfer(t,source) : chests() ? stock.get(job.cell).install(player,t) : cables() ? connect(t) : t.apply(job.changes,source))) changed++;
                 else skipped++;
             } catch (Exception | LinkageError e) {
                 if (++failed==1) RangeControl.LOG.warn("Batch operation failed at "+t.row.coords(),e);
             }
         }
+    }
+    private boolean transfer(Target t,Target source) {
+        int n=t.sticks.apply(player,stock,job.cell,source);
+        changedSticks+=n;
+        return n>0;
     }
     private boolean connect(Target t) {
         int n=t.links.apply(job,player,original);
@@ -141,11 +148,11 @@ final class Batch {
         return n>0;
     }
     String summary() {
-        String s=(chests()?"ME 箱子 ":cables()?"线缆 ":"设备 ")+targets.size()+(truncated?"（列表已截断）":"");
+        String s=(data()?"数据仓 ":chests()?"ME 箱子 ":cables()?"线缆 ":"设备 ")+targets.size()+(truncated?"（列表已截断）":"");
         if (unloaded>0) s+=" 未载区块 "+unloaded;
         if (denied>0) s+=" 无权/失效 "+denied;
         if (errors>0) s+=" 读取失败 "+errors;
-        if (changed+skipped+failed>0) s+="  已改 "+changed+(cables()?" 根 / "+changedFaces+" 处":"")+" 跳过 "+skipped+" 失败 "+failed;
+        if (changed+skipped+failed>0) s+="  已改 "+changed+(data()?" 仓 / "+changedSticks+" 枚":cables()?" 根 / "+changedFaces+" 处":"")+" 跳过 "+skipped+" 失败 "+failed;
         return s;
     }
 }

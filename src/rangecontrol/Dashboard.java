@@ -23,7 +23,7 @@ import static rangecontrol.Option.*;
 
 @SideOnly(Side.CLIENT)
 final class Dashboard {
-    private static final String[] KINDS={"机器","多块","单块","ME舱","线缆","箱子"};
+    private static final String[] KINDS={"机器","多块","单块","ME舱","线缆","箱子","闪存"};
     private static final String[] FILTERS={"全部线缆","待接能源","朝向不符","连接受阻","已接能源"};
     private int cableFilter,cell=-1;
     private boolean emptyOnly;
@@ -79,7 +79,7 @@ final class Dashboard {
             },()->"显示"+KINDS[k]+"，清空原选择",b->{
                 if(kind==k) return;
                 kind=k;
-                int target=k==Row.CABLE || k==Row.CHEST?k:0;
+                int target=k>=Row.CABLE?k:0;
                 if (target!=session.page) {
                     emptyOnly=false;
                     cableFilter=0;
@@ -123,10 +123,16 @@ final class Dashboard {
         }).setEnabledIf(btn->session.chests());
         action(rx+65,45,right-65,20,()->"背包元件",()->"右侧按元件数据分组，悬停查看来源格。点击重扫背包和箱子",
             b->session.submit(Request.scan(session.revision,Row.CHEST))).setEnabledIf(btn->session.chests());
+        action(rx,45,62,20,()->source<0?"数据取样":"模板 #"+(source+1),
+            ()->source<0 || session.busy?"单选一个有闪存的仓取样，再选择目标仓":rows.get(source).coords()+"，点击取消取样",
+            b->sample()).setEnabledIf(btn->session.data());
+        action(rx+65,45,right-65,20,()->"背包闪存",()->"刷新数据仓和背包，清空选择与模板",
+            b->session.submit(Request.scan(session.revision,Row.DATA))).setEnabledIf(btn->session.data());
         for(int i=0;i<perPage;i++) addDevice(i);
         for(int i=0;i<perSettings;i++) {
             final int slot=i;
             addCell(slot);
+            addStick(slot);
             button(rx,TOP+18*i,right,17,(x,y,bw,bh,over)->drawOption(slot,over),()->settingTip(slot),b->edit(slot,b))
                 .onMouseScrolled((dir,amount)->turn(true,dir.isUp()?-1:1))
                 .setEnabledIf(btn->option(slot)!=null);
@@ -155,7 +161,7 @@ final class Dashboard {
         }
         rect(rx-5,26,1,nav-10,LINE);
         sliders(rx+3,30,preview?GOLD:MINT);
-        text(preview?"核对更改":session.chests()?"新元件":session.cables()?"线缆管理":"设备设置",rx+20,30,TEXT);
+        text(preview?"核对更改":session.data()?"闪存管理":session.chests()?"新元件":session.cables()?"线缆管理":"设备设置",rx+20,30,TEXT);
         if(!options.isEmpty()) text(""+options.size(),rx+62,30,SOFT);
         rect(8,TOP,left,nav-TOP-1,WELL);
         rect(rx,TOP,right,nav-TOP-1,WELL);
@@ -165,11 +171,12 @@ final class Dashboard {
             int x=rx+right/2;
             box(x-13,mid-48,26,25,LINE,CARD);
             sliders(x-6,mid-40,MINT);
-            center(session.chests()?"选择箱子后挑选新元件":"选择设备后配置",rx,mid-14,right,TEXT);
+            center(session.data()?"选仓操作或单选取样":session.chests()?"选择箱子后挑选新元件":"选择设备后配置",rx,mid-14,right,TEXT);
             center("左键勾选    右键单选",rx,mid+5,right,SOFT);
             center("点击组名可整组选择",rx,mid+20,right,SOFT);
             center("箭头展开或收起坐标",rx,mid+35,right,MUTED);
         }
+        if(!session.busy && session.data() && preview) stickPreview();
         if(!session.busy && session.chests() && !selected.isEmpty()) {
             if(session.stock.isEmpty()) {
                 center("背包里没有存储元件",rx,mid-10,right,GOLD);
@@ -210,6 +217,7 @@ final class Dashboard {
         text(fit(msg,space),statusX,h-18,preview?GOLD:hint.isEmpty()?SOFT:MINT);
     }
     private int edits() {
+        if(session.data()) return cell!=-1 && !selected.isEmpty()?1:0;
         if(session.chests()) return cell>=0 && !selected.isEmpty()?1:0;
         int n=0;
         for(int v:draft) if(v>=0)n++;
@@ -252,6 +260,7 @@ final class Dashboard {
         int size=settings?perSettings:perPage;
         int n=settings?options.size():devices.entries.size();
         if(settings && session.chests() && !preview && !selected.isEmpty()) n=session.stock.size();
+        if(settings && session.data() && !preview && !selected.isEmpty()) n=session.stock.size()+(source>=0?3:2);
         return Math.max(1,(n+size-1)/size);
     }
     private boolean turn(boolean settings,int step) {
@@ -264,9 +273,12 @@ final class Dashboard {
 
     private void reload() {
         if(session.page!=0) kind=session.page;
-        else if(kind==Row.CABLE || kind==Row.CHEST) kind=0;
+        else if(kind>=Row.CABLE) kind=0;
         names.clear(); types.clear(); icons.clear();
-        for(CellSupply group:session.stock) cellType(group.type);
+        for(CellSupply group:session.stock) {
+            if(session.chests()) cellType(group.type);
+            else if(group.recipeOutput!=0) cellType(group.recipeOutput);
+        }
         for (Row r:rows) {
             if(r.kind==Row.CHEST) cellType(r.meta);
             if (!types.containsKey(r.meta)) {
@@ -370,6 +382,10 @@ final class Dashboard {
         Row r=rows.get(en.id);
         String state=r.kind==Row.CHEST?(r.meta==0?"空":"盘"):r.kind==Row.ME?"ME":r.get(POWER)==1?"开":"关";
         int color=r.kind==Row.ME?LILAC:r.get(POWER)==1?MINT:SOFT;
+        if(session.data()) {
+            state=r.mode.isEmpty()?""+Integer.bitCount(r.mask):r.mode;
+            color=r.mode.isEmpty()?MINT:GOLD;
+        }
         if (session.cables()) {
             state=r.cableState();
             color=state.equals("已接")?MINT:state.equals("线缆")?SOFT:GOLD;
@@ -391,6 +407,13 @@ final class Dashboard {
         if(en.header()) return types.get(en.group.meta)+"  GT "+en.group.meta+
             "\n点击整组选取或取消，右键仅选此组";
         Row r=rows.get(en.id);
+        if(session.data()) {
+            StringBuilder slots=new StringBuilder();
+            for(int i=0;i<r.max;i++) if((r.mask&(1<<i))!=0) slots.append(" ").append(i+1);
+            return "#"+(en.id+1)+" "+names.get(en.id)+"  "+r.coords()+"\n闪存 "+Integer.bitCount(r.mask)+" 枚，空槽 "
+                +(r.max-Integer.bitCount(r.occupied))+" / "+r.max+(r.mode.isEmpty()?"":"  忙碌")
+                +"\n闪存槽位"+(r.mask==0?" 无":slots)+"\n右键单选后可取样";
+        }
         if (session.cables()) {
             String tip=names.get(en.id)+"   "+r.coords()+"\n已有连接 "+Row.directions(r.connected)
                 +"\n能源仓待接 "+Row.directions(Math.max(0,r.get(ENERGY)))+"   已接 "+Row.directions(r.energyFaces&r.connected)
@@ -441,6 +464,10 @@ final class Dashboard {
     private void sample() {
         int id=selected.nextSetBit(0);
         if (source>=0) source=-1;
+        else if(session.data()) {
+            if(selected.cardinality()!=1 || rows.get(id).mask==0) { hint="请单选一个有闪存的数据仓"; return; }
+            source=id;
+        }
         else if (selected.cardinality()==1 && (rows.get(id).get(FILTER)>0 || rows.get(id).get(CIRCUIT)>0)) source=id;
         else { hint="请单选可供取样的 ME 输入设备"; return; }
         filter();
@@ -558,7 +585,93 @@ final class Dashboard {
         session.submit(req);
     }
 
+    private int stickAction(int slot) {
+        if(!session.data() || session.busy || preview || selected.isEmpty()) return -1;
+        int i=settingsPage*perSettings+slot;
+        if(i==0) return Request.TAKE;
+        if(i==1) return Request.FILL;
+        if(i==2 && source>=0) return Request.COPY;
+        i-=source>=0?3:2;
+        return i<session.stock.size()?i:-1;
+    }
+
+    private String stickLabel(int action) {
+        if(action==Request.COPY) return "按模板写入空白闪存";
+        if(action==Request.TAKE) return "取出全部闪存";
+        if(action==Request.FILL) return "按背包顺序装入";
+        if(action<0 || action>=session.stock.size()) return "";
+        CellSupply group=session.stock.get(action);
+        int slot=Long.numberOfTrailingZeros(group.slots);
+        return (group.blank?"空白":"原盘")+(slot<9?" · 快捷 "+(slot+1):" · 背包 "+(slot-8))+" ×"+group.count;
+    }
+
+    private String stickHelp(int action) {
+        if(action==Request.COPY) return "按模板槽位写入，跳过已占用的槽和超出容量的槽。每份消耗一枚空白闪存";
+        if(action==Request.TAKE) return "取回所选仓里的闪存，保留数据。背包没有空格时停止";
+        if(action==Request.FILL) return "移动所有背包闪存，先快捷栏再主背包，按列表顺序逐仓填满空槽";
+        if(action<0 || action>=session.stock.size()) return "";
+        StringBuilder slots=new StringBuilder();
+        long mask=session.stock.get(action).slots;
+        for(int i=0;i<36;i++) if((mask&(1L<<i))!=0)
+            slots.append(i<9?" 快捷":" 背包").append(i<9?i+1:i-8);
+        int output=session.stock.get(action).recipeOutput;
+        return (output==0?"":"配方产物 "+types.get(output)+"\n")+"每仓放一枚到首个空槽，同数据分组\n来源"+slots;
+    }
+
+    private void addStick(int slot) {
+        button(rx,TOP+18*slot,right,17,(x,y,bw,bh,over)->{
+            int a=stickAction(slot);
+            if(a==-1) return;
+            rect(x,y,bw,bh,over?HOVER:cell==a?ACTIVE:CARD);
+            if(a==cell) rect(x,y,2,bh,MINT);
+            text(fit(stickLabel(a),bw-12),x+6,y+4,cell==a?MINT:a>=0?SOFT:a==Request.TAKE?GOLD:TEXT);
+        },()->stickHelp(stickAction(slot)),b->{
+            cell=b==1?-1:stickAction(slot);
+            hint=cell==-1?"":stickLabel(cell);
+        }).onMouseScrolled((dir,amount)->turn(true,dir.isUp()?-1:1)).setEnabledIf(b->stickAction(slot)!=-1);
+    }
+
+    private int stickCount() {
+        int need=0;
+        for(int i=selected.nextSetBit(0);i>=0;i=selected.nextSetBit(i+1)) {
+            need+=rows.get(i).stickCapacity(cell,source<0?null:rows.get(source));
+        }
+        if(cell==Request.TAKE) return need;
+        if(cell>=0) return Math.min(need,session.stock.get(cell).count);
+        int supply=0;
+        for(CellSupply g:session.stock) if(cell!=Request.COPY || g.blank) supply+=g.count;
+        return Math.min(need,supply);
+    }
+
+    private void stickPreview() {
+        center(fit(stickLabel(cell),right-6),rx,TOP+10,right,MINT);
+        center("已选 "+selected.cardinality()+" 仓",rx,TOP+29,right,SOFT);
+        center((cell==Request.TAKE?"最多取回 ":cell==Request.COPY?"最多用空白闪存 ":"最多装入 ")+stickCount()+" 枚",rx,TOP+47,right,TEXT);
+        center(cell==Request.COPY?"模板 #"+(source+1)+" · 保持原槽位":cell==Request.TAKE?"背包满时停止":cell==Request.FILL?"逐仓填满空槽":"每仓放入一枚",rx,TOP+69,right,GOLD);
+        center(cell==Request.TAKE?"仅取闪存，保留数据":"保留已占用的槽",rx,TOP+86,right,SOFT);
+        center("跳过忙碌或已变化的仓",rx,TOP+103,right,MUTED);
+    }
+
+    private void submitSticks() {
+        if(cell==-1 || selected.isEmpty()) { hint="先选数据仓，再选闪存操作"; return; }
+        if(!preview) {
+            if(stickCount()==0) {
+                hint=cell==Request.COPY?"请检查空白闪存和对应空槽":"没有可处理的闪存或槽位";
+                return;
+            }
+            preview=true;
+            settingsPage=0;
+            hint="请核对操作，材料不足时只处理可用数量";
+            return;
+        }
+        Request req=new Request(session.revision,cell==Request.COPY?source:-1,selected);
+        req.page=Row.DATA;
+        req.cell=cell;
+        session.submit(req);
+    }
+
     private void submit() {
+        if(session.data()) { submitSticks(); return; }
         if(session.chests()) { submitCells();return; }
         if (!preview) {
             List<Option> edits=new ArrayList<>();

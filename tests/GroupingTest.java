@@ -79,6 +79,22 @@ public final class GroupingTest {
         exchange.changes[Option.POWER.ordinal()]=-1;
         exchange.page=0;
         check(!exchange.valid(5,4),"reject cell on machine tab");
+        Row template=row(Row.DATA,145,0,0,0), hatch=row(Row.DATA,145,1,0,0);
+        template.mask=(1<<15)|5;
+        hatch.max=4;
+        hatch.occupied=hatch.mask=1;
+        check(hatch.stickCapacity(Request.COPY,template)==1,"copy only free in-range slots");
+        check(hatch.stickCapacity(Request.FILL,null)==3 && hatch.stickCapacity(Request.TAKE,null)==1,"fill and take");
+        hatch.mode="忙";
+        check(hatch.stickCapacity(Request.COPY,template)==0,"busy");
+        Request copy=new Request(5,2,selected);
+        copy.page=Row.DATA;
+        copy.cell=Request.COPY;
+        check(copy.valid(5,4),"copy from unselected template");
+        copy.cell=Request.TAKE;
+        check(!copy.valid(5,4),"template forbidden on take");
+        copy.cell=-5;
+        check(!copy.valid(5,4),"unknown action");
         System.out.println("GroupingTest OK");
     }
 }

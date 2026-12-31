@@ -6,6 +6,8 @@ import net.minecraft.network.PacketBuffer;
 
 final class Request {
     static final int LIMIT=512;
+    // The signed supply selector reserves negative values for whole-hatch actions.
+    static final int TAKE=-2, COPY=-3, FILL=-4;
     final int revision,source;
     final BitSet selected;
     int page,cell=-1;
@@ -46,6 +48,12 @@ final class Request {
     }
     boolean valid(int current,int size) {
         if (revision!=current || source< -1 || source>=size || selected.length()>size) return false;
+        if (page==Row.DATA) {
+            for (int change:changes) if (change!=-1) return false;
+            if (cell<FILL || cell>=36 || (source>=0)!=(cell==COPY)) return false;
+            if (source>=0 && selected.get(source)) return false;
+            return (cell==-1)==selected.isEmpty();
+        }
         boolean cables=page==Row.CABLE;
         if (page!=0 && !cables && page!=Row.CHEST) return false;
         if (page!=0 && source!=-1) return false;

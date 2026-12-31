@@ -20,6 +20,7 @@ final class Session extends SyncHandler {
     int page;
     final List<CellSupply> stock=new ArrayList<>();
     boolean cables() { return page==Row.CABLE; }
+    boolean data() { return page==Row.DATA; }
     boolean chests() { return page==Row.CHEST; }
     String status="正在扫描…";
     Runnable refresh=()->{};
@@ -48,7 +49,10 @@ final class Session extends SyncHandler {
         if (sent<0) {
             syncToClient(0,b->{
                 b.writeInt(batch.revision).writeByte(batch.page).writeByte(batch.stock.size());
-                for(CellSupply group:batch.stock) group.write(b);
+                for(CellSupply group:batch.stock) {
+                    group.write(b);
+                    if(batch.data()) b.writeBoolean(group.blank).writeInt(group.recipeOutput);
+                }
             });
             sent=0;
         } else if (sent>=batch.targets.size()) return;
@@ -65,7 +69,14 @@ final class Session extends SyncHandler {
         if (id==0) {
             revision=b.readInt(); page=b.readUnsignedByte(); rows.clear(); busy=true;
             stock.clear();
-            for(int n=b.readUnsignedByte();n>0;n--) stock.add(CellSupply.read(b));
+            for(int n=b.readUnsignedByte();n>0;n--) {
+                CellSupply group=CellSupply.read(b);
+                if(data()) {
+                    group.blank=b.readBoolean();
+                    group.recipeOutput=b.readInt();
+                }
+                stock.add(group);
+            }
         } else if (id==1) {
             int count=b.readInt();
             for(int i=0;i<count;i++) rows.add(Row.read(b));

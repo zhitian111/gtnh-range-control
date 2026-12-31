@@ -23,6 +23,7 @@ final class Target {
     final TileChest chest;
     ItemStack originalCell;
     CableLinks links;
+    StickSlots sticks;
     final IMetaTileEntity machine;
     final Row row=new Row();
 
@@ -38,7 +39,8 @@ final class Target {
         machine=t.getMetaTileEntity();
         row.x=t.field_145851_c; row.y=t.field_145848_d; row.z=t.field_145849_e;
         row.meta=t.getMetaTileID();
-        row.kind=machine instanceof MTECable ? Row.CABLE :
+        row.kind=machine!=null && machine.getClass()==gregtech.api.metatileentity.implementations.MTEHatchDataAccess.class ? Row.DATA :
+                 machine instanceof MTECable ? Row.CABLE :
                  machine instanceof MTEMultiBlockBase ? Row.MULTI :
                  machine instanceof IMEConnectable ? Row.ME :
                  machine instanceof MTEBasicMachine ? Row.SINGLE : 0;

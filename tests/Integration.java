@@ -6,6 +6,7 @@ import net.minecraft.item.*;
 import static net.minecraftforge.common.util.ForgeDirection.*;
 import gregtech.api.metatileentity.BaseMetaPipeEntity;
 import gregtech.api.metatileentity.implementations.MTECable;
+import gregtech.api.metatileentity.implementations.MTEHatchDataAccess;
 import net.minecraft.item.crafting.*;
 import net.minecraft.init.Items;
 import net.minecraftforge.fluids.*;
@@ -39,9 +40,17 @@ public class Integration {
     }
     static void placeId(int x,int id) throws Exception {
         ItemStack s=new ItemStack(GregTechAPI.sBlockMachines,1,id);
-        s.func_77973_b().getClass().getMethod("placeBlockAt",ItemStack.class, net.minecraft.entity.player.EntityPlayer.class,
-            World.class,int.class,int.class,int.class,int.class,float.class,float.class,float.class,int.class)
-            .invoke(s.func_77973_b(),s,p,w,x,100,0,1,0f,0f,0f,id);
+        // This fixture runs at END, after GT releases its normal tick lock. Avoid a concurrent
+        // RunnableMachineUpdate reading a newly placed neighbour before GT sets its meta ID.
+        java.util.concurrent.locks.Lock lock=gregtech.GTMod.proxy.TICK_LOCK;
+        lock.lock();
+        try {
+            s.func_77973_b().getClass().getMethod("placeBlockAt",ItemStack.class, net.minecraft.entity.player.EntityPlayer.class,
+                World.class,int.class,int.class,int.class,int.class,float.class,float.class,float.class,int.class)
+                .invoke(s.func_77973_b(),s,p,w,x,100,0,1,0f,0f,0f,id);
+        } finally {
+            lock.unlock();
+        }
     }
     static void choose(int a,int b) {
         for(int x:new int[]{a,b}) RangeControl.tool.onItemUseFirst(tool,p,w,x,100,0,1,0f,0f,0f);
@@ -114,6 +123,7 @@ public class Integration {
             check(tile(45).getFrontFacing()==WEST,"saved rotation");
             check(chest(-14).func_70301_a(1).func_77969_a(appeng.api.AEApi.instance().definitions().items().cell4k().maybeStack(1).get())
                 && chest(-5).func_70301_a(1).func_82833_r().equals("partition-B"),"saved ME cells");
+            check(stored(38,2,74) && stored(39,2,87),"saved data sticks");
             System.out.println("RCLAB reload OK");
             return;
         }
@@ -189,6 +199,7 @@ public class Integration {
         finish();
         check(job.changed==24,"multi-tick apply");
 
+        sticks();
         cables();
         cells();
         choose(0,36);
@@ -292,6 +303,99 @@ public class Integration {
         System.out.println("RCLAB ME cell exchange OK");
     }
 
+    static MTEHatchDataAccess data(int x) {
+        return (MTEHatchDataAccess)tile(x).getMetaTileEntity();
+    }
+    // GT writes lastUpdate on generation. Match the actual source, including that timestamp.
+    static ItemStack recipeStick;
+    static ItemStack stick(int id) {
+        ItemStack s=gregtech.api.enums.ItemList.Tool_DataStick.get(1);
+        if(id==73) {
+            if(recipeStick!=null) return recipeStick.func_77946_l();
+            check(gregtech.api.util.AssemblyLineUtils.setAssemblyLineRecipeOnDataStick(s,
+                gregtech.api.util.GTRecipe.RecipeAssemblyLine.sAssemblylineRecipes.get(0)),"prepare recipe");
+            recipeStick=s.func_77946_l();
+        } else if(id>0) {
+            net.minecraft.nbt.NBTTagCompound tag=new net.minecraft.nbt.NBTTagCompound();
+            tag.func_74768_a("labData",id);
+            s.func_77982_d(tag);
+        }
+        return s;
+    }
+    static Request sticks(int action,int... xs) {
+        Request r=select(action==Request.COPY?37:-1,xs);
+        r.cell=action;
+        return r;
+    }
+    static boolean stored(int x,int slot,int id) {
+        return ItemStack.func_77989_b(data(x).getInventoryHandler().getStackInSlot(slot),stick(id));
+    }
+    static void sticks() throws Exception {
+        place(37,DATA_ACCESS_HATCH);
+        place(38,ADVANCED_DATA_ACCESS_HATCH);
+        place(39,AUTOMATABLE_DATA_ACCESS_HATCH);
+        data(37).getInventoryHandler().setStackInSlot(2,stick(73));
+        ItemStack[] bag=p.field_71071_by.field_70462_a;
+        Arrays.fill(bag,1,bag.length,null);
+        bag[1]=stick(42);
+        bag[2]=stick(0);
+        bag[3]=stick(0);
+        choose(37,39);
+        job=new Batch(p,tool);
+        finish();
+        check(job.targets.isEmpty(),"data hatch page is separate");
+        apply(Request.scan(job.revision,Row.DATA));
+        check(job.targets.size()==3 && job.stock.size()==2 && job.stock.get(1).blank,"scan sticks");
+        PacketBuffer b=new PacketBuffer(Unpooled.buffer());
+        row(37).write(b);
+        Row r=Row.read(b);
+        b.release();
+        check(r.mask==4 && r.occupied==4 && r.max==4 && row(39).max==16,"slot masks");
+        check(!job.start(sticks(Request.COPY,37,38)),"source must not be selected");
+        Request bad=sticks(Request.TAKE,38);
+        bad.changes[POWER.ordinal()]=1;
+        check(!job.start(bad),"reject mixed edits");
+        check(data(38).getAssemblyLineRecipes().isEmpty(),"prime recipe cache");
+        apply(sticks(Request.COPY,38,39));
+        check(!data(38).getAssemblyLineRecipes().isEmpty(),"recipe cache updated on insert");
+        check(job.changedSticks==2 && stored(37,2,73) && stored(38,2,73) && stored(39,2,73)
+            && bag[1]!=null && bag[2]==null && bag[3]==null,"write two blanks, keep master");
+        apply(sticks(Request.COPY,38,39));
+        check(job.changedSticks==0 && ItemStack.func_77989_b(bag[1],stick(42)),"no overwrite");
+        for(int i=2;i<36;i++) bag[i]=new ItemStack(Items.field_151045_i);
+        apply(sticks(Request.TAKE,38,39));
+        check(job.skipped==2 && stored(38,2,73) && stored(39,2,73),"full bag");
+        bag[2]=bag[3]=null;
+        apply(sticks(Request.TAKE,38,39));
+        check(job.changedSticks==2 && ItemStack.func_77989_b(bag[2],stick(73))
+            && ItemStack.func_77989_b(bag[3],stick(73)) && row(38).mask+row(39).mask==0,"return both");
+        check(data(38).getAssemblyLineRecipes().isEmpty(),"recipe cache updated on removal");
+        check(job.stock.get(1).recipeOutput!=0,"recipe label available");
+        apply(swap(2,38,39));
+        check(job.changedSticks==2 && stored(38,0,73) && stored(39,0,73),"one per hatch");
+        tile(38).setActive(true);
+        apply(sticks(Request.TAKE,38));
+        check(job.changed==0 && stored(38,0,73),"busy hatch");
+        tile(38).setActive(false);
+        bag[2]=stick(0);
+        apply(Request.scan(job.revision,Row.DATA));
+        data(37).getInventoryHandler().setStackInSlot(2,stick(74));
+        apply(sticks(Request.COPY,38));
+        check(job.changed==0 && bag[2]!=null,"stale template");
+        bag[2]=stick(87);
+        apply(sticks(Request.COPY,38));
+        check(job.changed==0 && ItemStack.func_77989_b(bag[2],stick(87)),"changed supply");
+        apply(sticks(Request.FILL,39));
+        check(job.changedSticks==2 && stored(39,1,42) && stored(39,2,87),"ordered transfer");
+        bag[1]=stick(0);
+        apply(Request.scan(job.revision,Row.DATA));
+        apply(sticks(Request.COPY,39));
+        check(job.changed==0 && stored(39,2,87) && bag[1]!=null,"occupied");
+        apply(sticks(Request.COPY,38));
+        check(stored(38,2,74) && bag[1]==null,"retry");
+        System.out.println("RCLAB batch data sticks OK");
+    }
+
     static void cables() throws Exception {
         int id=0;
         while(!(GregTechAPI.METATILEENTITIES[id] instanceof MTECable)) id++;
@@ -312,6 +416,7 @@ public class Integration {
         job=new Batch(p,tool); finish();
         check(!job.cables() && job.targets.stream().noneMatch(t->t.row.kind==Row.CABLE),"separate scans");
         apply(Request.scan(job.revision,Row.CABLE));
+        for(int x:new int[]{41,44,46,49,52,54,55,56,59,60}) index(x);
         check(job.cables() && job.targets.size()==10 && job.errors==0,"scan cables");
         for(Target t:job.targets) {
             PacketBuffer buf=new PacketBuffer(Unpooled.buffer());

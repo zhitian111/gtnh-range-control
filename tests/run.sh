@@ -5,7 +5,7 @@ umask 077
 source tools/setup.sh
 : "${GTNH_TEST_SERVER:?Set GTNH_TEST_SERVER to the root of an initialized GTNH 2.8.4 test server}"
 src=$GTNH_TEST_SERVER
-name=GTNH-RangeControl-1.3.0.jar
+name=GTNH-RangeControl-1.4.0.jar
 test -s "build/$name"
 lab=$(mktemp -d build/lab.XXXXXXXX)
 server=$lab/server
@@ -41,7 +41,8 @@ for phase in fresh reload; do
         /jdk/bin/java -Drc.disposableLab=true -Duser.home=/lab -Xms3G -Xmx6G -XX:+UseG1GC \
         -XX:+UseCompactObjectHeaders -Dfml.readTimeout=180 @java9args.txt \
         -jar lwjgl3ify-forgePatches.jar nogui >"$lab/$phase.log" 2>&1
-    grep -E 'RCLAB (设备|reload OK|OK|FAILED)|Caused by: java.lang.AssertionError' "$lab/$phase.log"
+    grep -E 'RCLAB (设备|batch data sticks OK|reload OK|OK|FAILED)|Caused by: java.lang.AssertionError' "$lab/$phase.log"
     grep -q 'RCLAB OK' "$lab/$phase.log"
 done
+grep -q 'RCLAB batch data sticks OK' "$lab/fresh.log"
 grep -q 'RCLAB reload OK' "$lab/reload.log"

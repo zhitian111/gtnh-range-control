@@ -5,7 +5,7 @@ import net.minecraft.network.PacketBuffer;
 import java.io.IOException;
 
 final class Row {
-    static final int MULTI=1, SINGLE=2, ME=3, CABLE=4, CHEST=5;
+    static final int MULTI=1, SINGLE=2, ME=3, CABLE=4, CHEST=5, DATA=6;
     // Six-bit face masks in ForgeDirection order. Peer indices refer to the sorted server list.
     int connected,wrong,blocked,energyFaces;
     int[] peers;
@@ -31,7 +31,7 @@ final class Row {
         return s.length()==0?"无":s.toString();
     }
     final int[] values=new int[Option.ALL.length];
-    int x,y,z,meta,kind,mask,max;
+    int x,y,z,meta,kind,mask,max,occupied;
     String name="",mode="";
     Row() { Arrays.fill(values,-1); }
     int get(Option o) { return values[o.ordinal()]; }
@@ -50,11 +50,20 @@ final class Row {
         if (o.template() || o==Option.CHECK) return "可用";
         return o.format(get(o));
     }
+    int stickCapacity(int action,Row template) {
+        if(kind!=DATA || !mode.isEmpty()) return 0;
+        int free=((1<<max)-1)&~occupied;
+        if(action==Request.TAKE) return Integer.bitCount(mask);
+        if(action==Request.COPY) return Integer.bitCount(free & template.mask);
+        if(action==Request.FILL) return Integer.bitCount(free);
+        return free==0?0:1;
+    }
     String coords() { return x+","+y+","+z; }
     void write(PacketBuffer b) throws IOException {
         b.writeInt(x).writeInt(y).writeInt(z).writeInt(meta).writeInt(kind).writeInt(mask).writeInt(max);
         b.func_150785_a(shorten(name));
         b.func_150785_a(shorten(mode));
+        if (kind==DATA) b.writeShort(occupied);
         if (kind==CABLE) {
             b.writeByte(connected).writeByte(wrong).writeByte(blocked).writeByte(energyFaces);
             for(int id:peers) b.writeShort(id);
@@ -66,6 +75,7 @@ final class Row {
         r.x=b.readInt(); r.y=b.readInt(); r.z=b.readInt();
         r.meta=b.readInt(); r.kind=b.readInt(); r.mask=b.readInt(); r.max=b.readInt();
         r.name=b.func_150789_c(96); r.mode=b.func_150789_c(96);
+        if (r.kind==DATA) r.occupied=b.readUnsignedShort();
         if (r.kind==CABLE) {
             r.connected=b.readUnsignedByte(); r.wrong=b.readUnsignedByte();
             r.blocked=b.readUnsignedByte(); r.energyFaces=b.readUnsignedByte();
